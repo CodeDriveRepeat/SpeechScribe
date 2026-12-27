@@ -460,6 +460,7 @@ class VoiceSynthesizer:
                 "available": self.available_engines["freevc"],
                 "capabilities": ["voice_conversion"],
                 "offline": True,
+                "quality": "high",
             },
             "so_vits_svc": {
                 "available": self.available_engines["so_vits_svc"],
