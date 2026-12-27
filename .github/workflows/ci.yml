@@ -17,9 +17,29 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Install FFmpeg
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
       - name: Install core and test dependencies
-        run: pip install -e ".[dev]"
+        run: pip install -e ".[dev,live]"
       - name: Validate dependency compatibility
         run: pip check
       - name: Test local workflows
+        env:
+          SPEECHSCRIBE_NETWORK_TESTS: "1"
         run: pytest tests/ --cov=speechscribe --cov-report=xml
+
+  desktop:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - name: Install desktop build libraries
+        run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libwayland-dev libgl1-mesa-dev
+      - name: Check desktop formatting
+        run: cargo fmt --manifest-path desktop/Cargo.toml --check
+      - name: Test desktop
+        run: cargo test --locked --manifest-path desktop/Cargo.toml
+      - name: Check desktop warnings
+        run: cargo clippy --locked --manifest-path desktop/Cargo.toml --all-targets -- -D warnings

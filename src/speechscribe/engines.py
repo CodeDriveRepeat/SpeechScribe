@@ -132,6 +132,11 @@ class WhisperASREngine:
         finally:
             temp_path.unlink(missing_ok=True)
 
+    def transcribe_stream(self, frames):
+        # shortcut: non-overlapping chunks can split words, use Azure continuous ASR when boundaries matter.
+        for frame in frames:
+            yield from self.transcribe([frame])
+
 
 class VibeVoiceASREngine:
     """Microsoft VibeVoice-ASR backend using the Transformers integration.
@@ -392,6 +397,10 @@ def create_asr_engine(name: str, config: Dict[str, Any]):
         return WhisperASREngine(config)
     if normalized in {"vibevoice", "vibevoice_asr"}:
         return VibeVoiceASREngine(config)
+    if normalized == "azure_speech":
+        from .azure_engine import AzureASREngine
+
+        return AzureASREngine(config)
     raise NotImplementedError(f"ASR engine '{name}' is not implemented")
 
 

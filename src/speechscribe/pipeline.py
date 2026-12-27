@@ -157,13 +157,19 @@ class SpeechPipeline:
         self._build_pipeline()
 
     def _build_pipeline(self):
-        from .control import RecommendationEngine
+        from .control import EngineRegistry, Environment, RecommendationEngine
+        from .planning import ExecutionMode, PipelinePlan, PlanValidator, StageConfig
 
-        rec = RecommendationEngine().recommend_configuration(self.profile_name)
+        environment = (
+            Environment(self.config["environment"])
+            if self.config.get("environment")
+            else None
+        )
+        rec = RecommendationEngine().recommend_configuration(
+            self.profile_name, environment
+        )
         profile = rec["profile"]
         engine = self.config.get("asr_engine") or rec["engine"]
-        from .control import EngineRegistry
-
         capability = EngineRegistry().engines.get(engine)
         if capability is None or not capability.supports_profile(
             profile, rec["environment"]
@@ -172,17 +178,45 @@ class SpeechPipeline:
                 f"ASR engine {engine} does not satisfy profile {self.profile_name}"
             )
         self.engine_name = engine
-
-        self.stages.append(AudioNormalizationStage(self.config))
-        self.stages.append(ASRStage(self.config, engine))
+        names = [("audio_normalization", "pcm"), ("asr", engine)]
         if profile.diarization_required:
-            self.stages.append(DiarizationStage(self.config))
+            names.append(("diarization", engine))
         targets = self.config.get(
             "translation_languages", profile.translation_languages
         )
         if targets:
+            names.append(("translation", "marian"))
+        names.append(("postprocessing", "text"))
+        if profile.summarization_required or self.config.get("summarize"):
+            names.append(("summarization", "extractive"))
+        if self.config.get("tts_enabled"):
+            names.append(("tts", self.config.get("tts_engine", "coqui_tts")))
+        self.plan = PipelinePlan(
+            profile,
+            rec["environment"],
+            (
+                ExecutionMode.STREAMING
+                if profile.streaming_required
+                else ExecutionMode.BATCH
+            ),
+            [StageConfig(name, backend, config=self.config) for name, backend in names],
+        )
+        report = PlanValidator().validate_plan(self.plan)
+        if not report.is_valid:
+            raise ValueError(
+                "Pipeline plan rejected: "
+                + "; ".join(issue.message for issue in report.issues)
+            )
+        self.stages = [
+            AudioNormalizationStage(self.config),
+            ASRStage(self.config, engine),
+        ]
+        if profile.diarization_required:
+            self.stages.append(DiarizationStage(self.config))
+        if targets:
             self.stages.append(TranslationStage(self.config, targets))
         self.stages.append(PostProcessingStage(self.config))
+        self.summary = None
 
         logger.info(
             "Built %s-stage pipeline for %s using ASR engine %s",
@@ -211,3 +245,35 @@ class SpeechPipeline:
         ):
             return current_data
         return []
+
+    def process_stream(self, audio_frames):
+        asr = next(stage for stage in self.stages if isinstance(stage, ASRStage))
+        if not hasattr(asr.engine, "transcribe_stream"):
+            raise ValueError(f"{self.engine_name} does not support streaming")
+        normalized = self.stages[0]
+
+        def validated_frames():
+            for frame in audio_frames:
+                normalized.process([frame])
+                yield frame
+
+        for segment in asr.engine.transcribe_stream(validated_frames()):
+            current = [segment]
+            for stage in self.stages[2:]:
+                result = stage.process(current)
+                if result.errors:
+                    raise RuntimeError(
+                        f"Stage {stage.name} failed: {'; '.join(result.errors)}"
+                    )
+                current = result.segments
+            yield from current
+
+    def summarize(self, segments):
+        if self.plan.is_stage_enabled("summarization"):
+            from .summarization import summarize
+
+            self.summary = summarize(
+                [segment.text for segment in segments],
+                self.config.get("summary_sentences", 5),
+            )
+        return self.summary

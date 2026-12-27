@@ -67,6 +67,7 @@ setup(
             "soundfile>=0.12",
         ],
         "azure": ["azure-cognitiveservices-speech>=1.31.0"],
+        "live": ["websockets>=14,<17"],
         "elevenlabs": ["elevenlabs>=0.2.26"],
         "dev": [
             "pytest>=7.0.0",

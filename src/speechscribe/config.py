@@ -48,7 +48,10 @@ class Config:
         if os.name == "nt":  # Windows
             config_dir = Path.home() / "AppData" / "Local" / "VMTranscriber"
         else:  # Unix-like
-            config_dir = Path.home() / ".config" / "vmtranscriber"
+            config_dir = (
+                Path(os.getenv("XDG_CONFIG_HOME") or Path.home() / ".config")
+                / "vmtranscriber"
+            )
 
         config_dir.mkdir(parents=True, exist_ok=True)
         return config_dir / "config.yaml"

@@ -97,6 +97,7 @@ def cli(ctx, verbose, quiet):
     default=None,
     help="Use cached models without downloading",
 )
+@click.option("--summarize", is_flag=True, help="Export an extractive summary")
 @click.pass_context
 def transcribe(
     ctx,
@@ -112,6 +113,7 @@ def transcribe(
     diarize,
     target_language,
     local_files_only,
+    summarize,
 ):
     """Transcribe a single audio file."""
     config = ctx.obj["config"]
@@ -141,6 +143,7 @@ def transcribe(
                 asr_engine=asr_engine or "whisper",
                 diarize=diarize,
                 translation_languages=list(target_language),
+                summarize=summarize,
                 **(
                     {"local_files_only": local_files_only}
                     if local_files_only is not None
@@ -1544,6 +1547,54 @@ def find_audio_files(input_path: Path, recursive: bool, pattern: str) -> List[Pa
     audio_files = sorted(set(audio_files))
 
     return audio_files
+
+
+@cli.command()
+@click.argument(
+    "dataset", type=click.Path(exists=True, file_okay=False, path_type=Path)
+)
+@click.option(
+    "--config-path",
+    required=True,
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+)
+@click.option(
+    "--checkpoint",
+    required=True,
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+)
+@click.option("--output", required=True, type=click.Path(path_type=Path))
+@click.option("--epochs", default=1, type=click.IntRange(min=1))
+@click.option("--batch-size", default=2, type=click.IntRange(min=1))
+def fine_tune_voice(dataset, config_path, checkpoint, output, epochs, batch_size):
+    """Fine-tune Tacotron2 weights using transcribed recordings."""
+    from .training import fine_tune
+
+    try:
+        result = fine_tune(dataset, config_path, checkpoint, output, epochs, batch_size)
+        click.echo(f"Fine-tuned model saved to {result}")
+    except Exception as exc:
+        handle_cli_error(
+            logger, "Fine-tuning failed. See speechscribe.log for details.", exc
+        )
+
+
+@cli.command()
+@click.argument(
+    "model_dir", type=click.Path(exists=True, file_okay=False, path_type=Path)
+)
+@click.argument("text")
+@click.option("--output", required=True, type=click.Path(path_type=Path))
+def speak_model(model_dir, text, output):
+    """Synthesize speech with a completed fine-tuning run."""
+    from .training import speak_model as synthesize
+
+    try:
+        click.echo(synthesize(model_dir, text, output))
+    except Exception as exc:
+        handle_cli_error(
+            logger, "Model synthesis failed. See speechscribe.log for details.", exc
+        )
 
 
 cli.add_command(train_voice, name="prepare-voice")
