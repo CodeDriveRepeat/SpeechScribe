@@ -256,6 +256,30 @@ callback doubles for cloud behavior; no live Azure credentials are bundled.
 Publishing queues, thumbnails, cloud-folder watching and social-platform uploads
 are outside this project's scope. See [scope](docs/SCOPE.md).
 
+## Web console and plugins
+
+The optional React console provides streaming Ollama chat, microphone transcription,
+chat export, plugin discovery, health checks, and per-plugin settings. The API and
+plugins live in the same `src/speechscribe` package as the speech engine.
+
+```bash
+pip install -e .
+uvicorn speechscribe.api.main:app --host 127.0.0.1 --port 8000
+
+# In another terminal:
+cd web
+npm ci
+npm run dev
+```
+
+Open `http://localhost:5173`. API documentation is at `http://127.0.0.1:8000/docs`.
+Ollama must be running and have the selected chat model available. Settings are
+validated against each plugin's schema. Install `.[local]` for SpeechT5's optional
+local dependencies. Heavy models load only when their backend is used.
+
+See [Quick Start](QUICKSTART.md), [plugin documentation](src/speechscribe/plugins/builtin/README.md),
+and the [Docker guide](DOCKER_DEPLOYMENT.md) for the console-specific workflows.
+
 ## Development
 
 ```bash

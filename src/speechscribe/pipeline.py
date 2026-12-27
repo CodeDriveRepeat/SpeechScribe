@@ -43,15 +43,63 @@ class AudioNormalizationStage(PipelineStage):
     def process(self, audio_frames: List[AudioFrame]) -> ProcessingResult:
         start_time = time.time()
         errors = []
+        normalized = 0
         for frame in audio_frames:
-            if frame.sample_rate != 16000 or frame.channels != 1:
-                raise ValueError("Normalize audio to 16 kHz mono PCM before processing")
+            if frame.sample_rate == 16000 and frame.channels == 1:
+                continue
+            if self._normalize_frame(frame, errors):
+                normalized += 1
         return self._create_result(
             segments=[],
-            metadata={"normalized_frames": len(audio_frames)},
+            metadata={
+                "frames": len(audio_frames),
+                "normalized_frames": normalized,
+            },
             errors=errors,
             processing_time_ms=int((time.time() - start_time) * 1000),
         )
+
+    def _normalize_frame(self, frame: AudioFrame, errors: List[str]) -> bool:
+        """Resample a frame to 16 kHz mono in place.
+
+        Returns False and records the reason when the frame is left as-is, so a
+        caller never assumes audio was converted when it was not.
+        """
+        try:
+            import librosa
+            import numpy as np
+        except ImportError:
+            message = (
+                f"Frame {frame.stream_id} is {frame.sample_rate} Hz/"
+                f"{frame.channels} channel(s) but librosa is not installed; "
+                "leaving it unnormalized"
+            )
+            logger.warning(message)
+            errors.append(message)
+            return False
+
+        try:
+            audio = np.frombuffer(frame.data, dtype=np.int16).astype(np.float32)
+            audio /= 32768.0
+
+            # Frames arrive interleaved; librosa expects (channels, samples).
+            if frame.channels > 1:
+                audio = librosa.to_mono(audio.reshape(-1, frame.channels).T)
+
+            if frame.sample_rate != 16000:
+                audio = librosa.resample(
+                    audio, orig_sr=frame.sample_rate, target_sr=16000
+                )
+
+            frame.data = (audio * 32768.0).astype(np.int16).tobytes()
+            frame.sample_rate = 16000
+            frame.channels = 1
+            return True
+        except Exception as exc:
+            message = f"Normalizing frame {frame.stream_id} failed: {exc}"
+            logger.error(message)
+            errors.append(message)
+            return False
 
 
 class ASRStage(PipelineStage):

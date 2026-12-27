@@ -238,6 +238,9 @@ class DeliveryManager:
         self.config = config
         self.adapters: List[OutputAdapter] = []
 
+    def add_adapter(self, adapter: OutputAdapter):
+        self.adapters.append(adapter)
+
     def add_file_output(self, output_dir: Path):
         self.adapters.append(FileOutputAdapter(self.config, output_dir))
 

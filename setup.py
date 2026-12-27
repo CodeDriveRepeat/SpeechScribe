@@ -50,6 +50,7 @@ setup(
     install_requires=read_requirements(),
     extras_require={
         "local": [
+            "datasets>=2.14.0",
             "torch>=2.2",
             "torchaudio>=2.2",
             "transformers>=5.3,<6",
@@ -72,6 +73,7 @@ setup(
         "dev": [
             "pytest>=7.0.0",
             "pytest-cov>=4.0.0",
+            "httpx>=0.27",
             "black>=22.0.0",
             "flake8>=5.0.0",
             "flake8-pyproject>=1.2.3",

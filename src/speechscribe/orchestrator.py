@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from .control import RecommendationEngine
-from .delivery import DeliveryManager
+from .delivery import DeliveryManager, OutputAdapter
 from .ingestion import AdapterFactory
 from .models import SessionMetadata
 from .pipeline import SpeechPipeline
@@ -39,6 +39,8 @@ class SpeechScribeOrchestrator:
         profile_name: str,
         source_type: str,
         delivery_config: Dict[str, Any],
+        delivery_manager: Optional[DeliveryManager] = None,
+        additional_adapters: Optional[List[OutputAdapter]] = None,
         **source_kwargs,
     ) -> str:
         """
@@ -121,7 +123,10 @@ class SpeechScribeOrchestrator:
             )
             if hasattr(pipeline, "summarize"):
                 metadata.summary = pipeline.summarize(segments)
-            delivery_manager = DeliveryManager(self.config)
+            if delivery_manager is None:
+                delivery_manager = DeliveryManager(self.config)
+            for output_adapter in additional_adapters or []:
+                delivery_manager.add_adapter(output_adapter)
             self._configure_delivery(delivery_manager, final_config)
             if not delivery_manager.deliver_all(segments, metadata):
                 raise RuntimeError(

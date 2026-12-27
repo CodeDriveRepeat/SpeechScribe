@@ -4,3 +4,9 @@ tqdm>=4.64.0
 PyYAML>=6.0
 
 av>=11,<17
+
+# Web API and Ollama plugin
+fastapi>=0.110.0
+uvicorn>=0.23.0
+python-multipart>=0.0.9
+requests>=2.31.0
