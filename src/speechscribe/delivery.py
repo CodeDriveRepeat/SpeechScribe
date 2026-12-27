@@ -16,7 +16,9 @@ class OutputAdapter(abc.ABC):
         self.config = config
 
     @abc.abstractmethod
-    def deliver(self, segments: List[TranscriptSegment], metadata: SessionMetadata) -> bool:
+    def deliver(
+        self, segments: List[TranscriptSegment], metadata: SessionMetadata
+    ) -> bool:
         pass
 
 
@@ -26,13 +28,38 @@ class FileOutputAdapter(OutputAdapter):
         self.output_dir = output_dir
         self.output_dir.mkdir(parents=True, exist_ok=True)
 
-    def deliver(self, segments: List[TranscriptSegment], metadata: SessionMetadata) -> bool:
+    def deliver(
+        self, segments: List[TranscriptSegment], metadata: SessionMetadata
+    ) -> bool:
         try:
             base_name = f"{metadata.session_id}_transcript"
             self._write_json(segments, metadata, self.output_dir / f"{base_name}.json")
             self._write_srt(segments, self.output_dir / f"{base_name}.srt")
             self._write_vtt(segments, self.output_dir / f"{base_name}.vtt")
             self._write_text(segments, self.output_dir / f"{base_name}.txt")
+            targets = sorted(
+                {lang for segment in segments for lang in segment.translations}
+            )
+            for target in targets:
+                from dataclasses import replace
+
+                translated = [
+                    replace(segment, text=segment.translations[target])
+                    for segment in segments
+                ]
+                self._write_srt(
+                    translated, self.output_dir / f"{base_name}.{target}.srt"
+                )
+                self._write_vtt(
+                    translated, self.output_dir / f"{base_name}.{target}.vtt"
+                )
+                self._write_text(
+                    translated, self.output_dir / f"{base_name}.{target}.txt"
+                )
+            if metadata.summary:
+                (self.output_dir / f"{base_name}_summary.md").write_text(
+                    metadata.summary + "\n", encoding="utf-8"
+                )
             logger.info("Delivered transcript to %s", self.output_dir)
             return True
         except Exception as exc:
@@ -94,9 +121,40 @@ class LiveCaptionAdapter(OutputAdapter):
         super().__init__(config)
         self.target_url = target_url
 
-    def deliver(self, segments: List[TranscriptSegment], metadata: SessionMetadata) -> bool:
-        logger.warning("Live caption delivery is not yet implemented")
-        return False
+    def deliver(
+        self, segments: List[TranscriptSegment], metadata: SessionMetadata
+    ) -> bool:
+        try:
+            import time
+            from urllib.parse import urlsplit
+
+            from websockets.sync.client import connect
+
+            if urlsplit(self.target_url).scheme not in {"ws", "wss"}:
+                raise ValueError("Caption delivery requires a ws:// or wss:// URL")
+            packet = {
+                "type": "transcript",
+                "session_id": metadata.session_id,
+                "segments": [segment.to_dict() for segment in segments],
+            }
+            with connect(
+                self.target_url, open_timeout=10, close_timeout=2, max_size=1024 * 1024
+            ) as connection:
+                connection.send(json.dumps(packet))
+                deadline = time.monotonic() + 10
+                while time.monotonic() < deadline:
+                    acknowledgment = json.loads(
+                        connection.recv(timeout=max(0.1, deadline - time.monotonic()))
+                    )
+                    if (
+                        acknowledgment.get("type") == "ack"
+                        and acknowledgment.get("session_id") == metadata.session_id
+                    ):
+                        return True
+                raise TimeoutError("Caption server did not acknowledge delivery")
+        except Exception as exc:
+            logger.error("Live caption delivery failed (%s)", type(exc).__name__)
+            return False
 
 
 class WebhookAdapter(OutputAdapter):
@@ -104,23 +162,33 @@ class WebhookAdapter(OutputAdapter):
         super().__init__(config)
         self.webhook_url = webhook_url
 
-    def deliver(self, segments: List[TranscriptSegment], metadata: SessionMetadata) -> bool:
+    def deliver(
+        self, segments: List[TranscriptSegment], metadata: SessionMetadata
+    ) -> bool:
         try:
-            import requests
+            from urllib.parse import urlsplit
+            from urllib.request import Request, urlopen
 
-            response = requests.post(
-                self.webhook_url,
-                json={
+            if urlsplit(self.webhook_url).scheme not in {"http", "https"}:
+                raise ValueError("Webhooks require an HTTP(S) URL")
+            payload = json.dumps(
+                {
                     "metadata": metadata.to_dict(),
                     "segments": [segment.to_dict() for segment in segments],
-                },
+                }
+            ).encode("utf-8")
+            request = Request(
+                self.webhook_url,
+                data=payload,
                 headers={"Content-Type": "application/json"},
-                timeout=10,
+                method="POST",
             )
-            response.raise_for_status()
+            with urlopen(request, timeout=10) as response:
+                if not 200 <= response.status < 300:
+                    raise RuntimeError("Webhook delivery was not accepted")
             return True
         except Exception as exc:
-            logger.error("Webhook delivery failed: %s", exc)
+            logger.error("Webhook delivery failed (%s)", type(exc).__name__)
             return False
 
 
@@ -130,7 +198,9 @@ class TTSAudioAdapter(OutputAdapter):
         self.output_dir = output_dir
         self.output_dir.mkdir(parents=True, exist_ok=True)
 
-    def deliver(self, segments: List[TranscriptSegment], metadata: SessionMetadata) -> bool:
+    def deliver(
+        self, segments: List[TranscriptSegment], metadata: SessionMetadata
+    ) -> bool:
         full_text = " ".join(segment.text for segment in segments).strip()
         if not full_text:
             logger.warning("TTS skipped because transcript is empty")
@@ -168,6 +238,9 @@ class DeliveryManager:
         self.config = config
         self.adapters: List[OutputAdapter] = []
 
+    def add_adapter(self, adapter: OutputAdapter):
+        self.adapters.append(adapter)
+
     def add_file_output(self, output_dir: Path):
         self.adapters.append(FileOutputAdapter(self.config, output_dir))
 
@@ -180,7 +253,9 @@ class DeliveryManager:
     def add_tts_audio(self, output_dir: Path):
         self.adapters.append(TTSAudioAdapter(self.config, output_dir))
 
-    def deliver_all(self, segments: List[TranscriptSegment], metadata: SessionMetadata) -> bool:
+    def deliver_all(
+        self, segments: List[TranscriptSegment], metadata: SessionMetadata
+    ) -> bool:
         success = True
         for adapter in self.adapters:
             try:

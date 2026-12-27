@@ -39,7 +39,7 @@ def setup_logging(verbose: bool, quiet: bool):
 
 
 @click.group()
-@click.version_option(version="1.0.0", prog_name="SpeechScribe")
+@click.version_option(version="2.0.0", prog_name="SpeechScribe")
 @click.option("--verbose", "-v", is_flag=True, help="Enable verbose logging")
 @click.option("--quiet", "-q", is_flag=True, help="Suppress all output except errors")
 @click.pass_context
@@ -85,9 +85,35 @@ def cli(ctx, verbose, quiet):
     multiple=True,
     help="Output formats (default: from config)",
 )
+@click.option("--asr-engine", type=click.Choice(["whisper", "vibevoice_asr"]))
+@click.option("--diarize", is_flag=True, help="Use VibeVoice native speaker labels")
+@click.option(
+    "--target-language",
+    multiple=True,
+    help="Translate into a language, e.g. fr; repeat for multiple targets",
+)
+@click.option(
+    "--local-files-only/--allow-downloads",
+    default=None,
+    help="Use cached models without downloading",
+)
+@click.option("--summarize", is_flag=True, help="Export an extractive summary")
 @click.pass_context
 def transcribe(
-    ctx, audio_file, model, device, translate, language, no_convert, output_dir, formats
+    ctx,
+    audio_file,
+    model,
+    device,
+    translate,
+    language,
+    no_convert,
+    output_dir,
+    formats,
+    asr_engine,
+    diarize,
+    target_language,
+    local_files_only,
+    summarize,
 ):
     """Transcribe a single audio file."""
     config = ctx.obj["config"]
@@ -111,7 +137,18 @@ def transcribe(
         try:
             # Process the file
             output_files = manager.process_single_file(
-                audio_file, output_dir=output_dir, no_convert=no_convert
+                audio_file,
+                output_dir=output_dir,
+                no_convert=no_convert,
+                asr_engine=asr_engine or "whisper",
+                diarize=diarize,
+                translation_languages=list(target_language),
+                summarize=summarize,
+                **(
+                    {"local_files_only": local_files_only}
+                    if local_files_only is not None
+                    else {}
+                ),
             )
 
             # Success message
@@ -175,6 +212,16 @@ def transcribe(
     default="*.mp3,*.m4a,*.wav,*.flac,*.mov,*.mp4",
     help="File pattern to match (comma-separated)",
 )
+@click.option("--asr-engine", type=click.Choice(["whisper", "vibevoice_asr"]))
+@click.option("--diarize", is_flag=True, help="Use VibeVoice native speaker labels")
+@click.option(
+    "--target-language",
+    multiple=True,
+    help="Translation target; repeat for multiple targets",
+)
+@click.option(
+    "--local-files-only/--allow-downloads", default=None, help="Use cached models only"
+)
 @click.pass_context
 def batch(
     ctx,
@@ -188,6 +235,10 @@ def batch(
     formats,
     recursive,
     pattern,
+    asr_engine,
+    diarize,
+    target_language,
+    local_files_only,
 ):
     """Process multiple audio files in batch."""
     config = ctx.obj["config"]
@@ -220,7 +271,17 @@ def batch(
         try:
             # Process files in batch
             results = manager.batch_transcribe(
-                audio_files, output_dir=output_dir, no_convert=no_convert
+                audio_files,
+                output_dir=output_dir,
+                no_convert=no_convert,
+                asr_engine=asr_engine or "whisper",
+                diarize=diarize,
+                translation_languages=list(target_language),
+                **(
+                    {"local_files_only": local_files_only}
+                    if local_files_only is not None
+                    else {}
+                ),
             )
 
             # Summary
@@ -231,6 +292,7 @@ def batch(
             click.echo(f"✅ Successful: {successful}")
             if failed > 0:
                 click.echo(f"❌ Failed: {failed}")
+                ctx.exit(1)
 
             if output_dir:
                 click.echo(f"📁 Output directory: {output_dir}")
@@ -560,8 +622,8 @@ def clone_voice(
 @click.option(
     "--engine",
     "-e",
-    default="so_vits_svc",
-    type=click.Choice(["so_vits_svc", "rvc"]),
+    default="freevc",
+    type=click.Choice(["freevc", "so_vits_svc", "rvc"]),
     help="Voice conversion engine to use",
 )
 @click.option("--no-fix-speed", is_flag=True, help="Skip audio speed correction")
@@ -731,7 +793,7 @@ def train_voice(
     recursive,
     pattern,
 ):
-    """Train a reusable voice model from multiple audio files."""
+    """Prepare a reference voice profile; no model weights are trained."""
     config = ctx.obj["config"]
 
     try:
@@ -814,7 +876,7 @@ def train_voice(
             quality=quality,
         )
 
-        click.echo(f"✅ Voice model trained successfully!")
+        click.echo(f"✅ Reference voice profile prepared (no model weights trained).")
         click.echo(f"📁 Model saved to: {voice_model_path}")
         click.echo(
             f"🎤 You can now use this voice with: speechscribe speak 'text' --output file.wav --voice {output.name}"
@@ -882,7 +944,7 @@ def train_voice_enhanced(
     recursive,
     pattern,
 ):
-    """Train a voice model with enhanced focus on naturalness, pitch variation, and timing."""
+    """Prepare an enhanced reference voice profile; no weights are trained."""
     config = ctx.obj["config"]
 
     try:
@@ -1191,18 +1253,18 @@ def models(ctx):
 @cli.command()
 @click.pass_context
 def trained_voices(ctx):
-    """List available trained voice models."""
+    """List reusable reference voice profiles."""
     config = ctx.obj["config"]
 
     try:
         synthesizer = VoiceSynthesizer(config)
 
-        click.echo("🎭 Trained Voice Models:")
+        click.echo("🎭 Reference Voice Profiles:")
         click.echo("=" * 50)
 
         voices_list = synthesizer.list_trained_voices()
         if voices_list:
-            click.echo(f"📋 Found {len(voices_list)} trained voice models:")
+            click.echo(f"📋 Found {len(voices_list)} reference voice profiles:")
             for i, voice in enumerate(voices_list, 1):
                 name = voice.get("name", "Unknown")
                 engine = voice.get("engine", "Unknown")
@@ -1212,16 +1274,16 @@ def trained_voices(ctx):
                 click.echo(f"  {i}. 🎤 {name}")
                 click.echo(f"     Engine: {engine}")
                 click.echo(f"     Quality: {quality}")
-                click.echo(f"     Training Files: {files}")
+                click.echo(f"     Reference Files: {files}")
                 click.echo()
 
             click.echo(
                 "💡 Use these voices with: speechscribe speak 'text' --voice <voice_name> --output file.wav"
             )
         else:
-            click.echo("  No trained voice models found")
+            click.echo("  No reference voice profiles found")
             click.echo(
-                "  Train a voice with: speechscribe train-voice <folder> --output <voice_name>"
+                "  Prepare a voice with: speechscribe prepare-voice <folder> --output <voice_name>"
             )
 
     except Exception as e:
@@ -1486,6 +1548,57 @@ def find_audio_files(input_path: Path, recursive: bool, pattern: str) -> List[Pa
 
     return audio_files
 
+
+@cli.command()
+@click.argument(
+    "dataset", type=click.Path(exists=True, file_okay=False, path_type=Path)
+)
+@click.option(
+    "--config-path",
+    required=True,
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+)
+@click.option(
+    "--checkpoint",
+    required=True,
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+)
+@click.option("--output", required=True, type=click.Path(path_type=Path))
+@click.option("--epochs", default=1, type=click.IntRange(min=1))
+@click.option("--batch-size", default=2, type=click.IntRange(min=1))
+def fine_tune_voice(dataset, config_path, checkpoint, output, epochs, batch_size):
+    """Fine-tune Tacotron2 weights using transcribed recordings."""
+    from .training import fine_tune
+
+    try:
+        result = fine_tune(dataset, config_path, checkpoint, output, epochs, batch_size)
+        click.echo(f"Fine-tuned model saved to {result}")
+    except Exception as exc:
+        handle_cli_error(
+            logger, "Fine-tuning failed. See speechscribe.log for details.", exc
+        )
+
+
+@cli.command()
+@click.argument(
+    "model_dir", type=click.Path(exists=True, file_okay=False, path_type=Path)
+)
+@click.argument("text")
+@click.option("--output", required=True, type=click.Path(path_type=Path))
+def speak_model(model_dir, text, output):
+    """Synthesize speech with a completed fine-tuning run."""
+    from .training import speak_model as synthesize
+
+    try:
+        click.echo(synthesize(model_dir, text, output))
+    except Exception as exc:
+        handle_cli_error(
+            logger, "Model synthesis failed. See speechscribe.log for details.", exc
+        )
+
+
+cli.add_command(train_voice, name="prepare-voice")
+cli.add_command(train_voice_enhanced, name="prepare-voice-enhanced")
 
 if __name__ == "__main__":
     cli()

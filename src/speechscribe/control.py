@@ -75,6 +75,8 @@ class EngineCapability:
             return False
         if profile.batch_required and not self.batch_support:
             return False
+        if profile.diarization_required and not self.diarization_support:
+            return False
         if (
             profile.latency_requirement == LatencyRequirement.REALTIME
             and self.latency_ms is not None
@@ -97,27 +99,53 @@ class EngineRegistry:
 
     def _initialize_engines(self):
         self.engines["whisper"] = EngineCapability(
-            streaming_support=False,
+            streaming_support=True,
             batch_support=True,
             diarization_support=False,
             translation_support=True,
             supported_languages=[
-                "en", "es", "fr", "de", "it", "pt", "ru", "ja", "zh", "ko"
+                "en",
+                "es",
+                "fr",
+                "de",
+                "it",
+                "pt",
+                "ru",
+                "ja",
+                "zh",
+                "ko",
             ],
-            latency_ms=5000,
-            environment_support={Environment.OFFLINE, Environment.AZURE, Environment.LOCAL},
+            latency_ms=None,
+            environment_support={
+                Environment.OFFLINE,
+                Environment.AZURE,
+                Environment.LOCAL,
+            },
         )
 
         self.engines["vibevoice_asr"] = EngineCapability(
-            streaming_support=True,
+            streaming_support=False,
             batch_support=True,
             diarization_support=True,
             translation_support=False,
             supported_languages=[
-                "en", "es", "fr", "de", "it", "pt", "ru", "ja", "zh", "ko"
+                "en",
+                "es",
+                "fr",
+                "de",
+                "it",
+                "pt",
+                "ru",
+                "ja",
+                "zh",
+                "ko",
             ],
             latency_ms=None,
-            environment_support={Environment.OFFLINE, Environment.AZURE, Environment.LOCAL},
+            environment_support={
+                Environment.OFFLINE,
+                Environment.AZURE,
+                Environment.LOCAL,
+            },
         )
 
         self.engines["azure_speech"] = EngineCapability(
@@ -126,17 +154,34 @@ class EngineRegistry:
             diarization_support=True,
             translation_support=True,
             supported_languages=[
-                "en", "es", "fr", "de", "it", "pt", "ru", "ja", "zh", "ko", "ar", "hi"
+                "en",
+                "es",
+                "fr",
+                "de",
+                "it",
+                "pt",
+                "ru",
+                "ja",
+                "zh",
+                "ko",
+                "ar",
+                "hi",
             ],
-            latency_ms=100,
+            latency_ms=None,
             environment_support={Environment.AZURE},
             tts_support=True,
         )
 
     def get_available_engines(self, environment: Environment) -> List[str]:
-        return [name for name, cap in self.engines.items() if environment in cap.environment_support]
+        return [
+            name
+            for name, cap in self.engines.items()
+            if environment in cap.environment_support
+        ]
 
-    def find_best_engine(self, profile: Profile, environment: Environment) -> Optional[str]:
+    def find_best_engine(
+        self, profile: Profile, environment: Environment
+    ) -> Optional[str]:
         candidates = [
             (name, cap)
             for name, cap in self.engines.items()
@@ -150,7 +195,9 @@ class EngineRegistry:
         def rank(item):
             name, cap = item
             latency = cap.latency_ms if cap.latency_ms is not None else 999999
-            whisper_preference = 0 if name == "whisper" and not profile.streaming_required else 1
+            whisper_preference = (
+                0 if name == "whisper" and not profile.streaming_required else 1
+            )
             return (whisper_preference, latency, name)
 
         candidates.sort(key=rank)
@@ -163,6 +210,13 @@ class ProfileRegistry:
         self._initialize_profiles()
 
     def _initialize_profiles(self):
+        self.profiles["local_live_captions"] = Profile(
+            name="local_live_captions",
+            description="Chunked local captions from a selected audio device",
+            latency_requirement=LatencyRequirement.NEAR_REALTIME,
+            streaming_required=True,
+            environment_constraints={Environment.LOCAL, Environment.OFFLINE},
+        )
         self.profiles["enterprise_meeting_live"] = Profile(
             name="enterprise_meeting_live",
             description="Real-time transcription for enterprise meetings",
@@ -236,13 +290,18 @@ class RecommendationEngine:
             return Environment.OFFLINE
         return Environment.LOCAL
 
-    def recommend_configuration(self, profile_name: str) -> Dict[str, Any]:
+    def recommend_configuration(
+        self, profile_name: str, environment: Optional[Environment] = None
+    ) -> Dict[str, Any]:
         profile = self.profile_registry.get_profile(profile_name)
         if not profile:
             raise ValueError(f"Unknown profile: {profile_name}")
 
-        environment = self.detect_environment()
-        if profile.environment_constraints and environment not in profile.environment_constraints:
+        environment = environment or self.detect_environment()
+        if (
+            profile.environment_constraints
+            and environment not in profile.environment_constraints
+        ):
             # Keep recommendation explicit rather than silently violating the profile.
             raise ValueError(
                 f"Profile {profile_name} is not allowed in {environment.value} environment"

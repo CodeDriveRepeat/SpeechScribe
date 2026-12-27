@@ -40,19 +40,7 @@ class PipelinePlan:
     stages: List[StageConfig]
 
     def __post_init__(self) -> None:
-        self._set_default_failure_modes()
         self._validate_plan()
-
-    def _set_default_failure_modes(self) -> None:
-        for stage in self.stages:
-            if stage.failure_mode != FailureMode.REQUIRED:
-                continue
-            if stage.stage_name == "diarization":
-                stage.failure_mode = FailureMode.OPTIONAL
-            elif stage.stage_name == "translation":
-                stage.failure_mode = FailureMode.BEST_EFFORT
-            elif stage.stage_name == "tts":
-                stage.failure_mode = FailureMode.DEGRADES
 
     def _validate_plan(self) -> None:
         asr_stage = self.get_stage_config("asr")
@@ -255,11 +243,95 @@ class PlanValidator:
                     )
                 )
 
+        from .control import EngineRegistry
+
+        supported = {
+            "audio_normalization",
+            "asr",
+            "diarization",
+            "translation",
+            "postprocessing",
+            "summarization",
+            "tts",
+        }
+        required = {"asr"}
+        for needed, enabled_requirement in (
+            ("diarization", plan.profile.diarization_required),
+            ("summarization", plan.profile.summarization_required),
+            ("tts", plan.profile.tts_required),
+        ):
+            if enabled_requirement:
+                required.add(needed)
+        if plan.profile.translation_required and plan.profile.translation_languages:
+            required.add("translation")
+        for missing in required - set(names):
+            issues.append(
+                ValidationIssue(
+                    ValidationReason.REQUIRED_STAGE_UNAVAILABLE,
+                    "error",
+                    missing,
+                    f"Profile requires {missing}",
+                )
+            )
+        for unsupported in set(names) - supported:
+            issues.append(
+                ValidationIssue(
+                    ValidationReason.REQUIRED_STAGE_UNAVAILABLE,
+                    "error",
+                    unsupported,
+                    f"Unsupported stage: {unsupported}",
+                )
+            )
+        asr = plan.get_stage_config("asr")
+        capability = EngineRegistry().engines.get(asr.engine_name) if asr else None
+        if asr and (
+            capability is None
+            or not capability.supports_profile(plan.profile, plan.environment)
+        ):
+            issues.append(
+                ValidationIssue(
+                    ValidationReason.POLICY_VIOLATION,
+                    "error",
+                    "asr",
+                    "ASR engine does not satisfy profile/environment",
+                )
+            )
+        if plan.profile.streaming_required != (
+            plan.execution_mode == ExecutionMode.STREAMING
+        ):
+            issues.append(
+                ValidationIssue(
+                    ValidationReason.LATENCY_CLASS_MISMATCH,
+                    "error",
+                    "asr",
+                    "Execution mode does not match profile",
+                )
+            )
+        if "asr" in names:
+            for dependent in (
+                "translation",
+                "diarization",
+                "summarization",
+                "postprocessing",
+                "tts",
+            ):
+                if dependent in names and names.index(dependent) < names.index("asr"):
+                    issues.append(
+                        ValidationIssue(
+                            ValidationReason.STAGE_DEPENDENCY_MISSING,
+                            "error",
+                            dependent,
+                            f"{dependent} must run after ASR",
+                        )
+                    )
+
         errors = sum(i.severity == "error" for i in issues)
         warnings = sum(i.severity == "warning" for i in issues)
         if errors:
             outcome = ValidationOutcome.INVALID
-            summary = f"Plan is invalid with {errors} error(s) and {warnings} warning(s)"
+            summary = (
+                f"Plan is invalid with {errors} error(s) and {warnings} warning(s)"
+            )
         elif warnings:
             outcome = ValidationOutcome.VALID_WITH_WARNINGS
             summary = f"Plan is valid but has {warnings} warning(s)"

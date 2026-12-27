@@ -5,6 +5,8 @@ Voice synthesis and voice cloning capabilities for VMTranscriber.
 import json
 import logging
 import os
+import subprocess
+import tempfile
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -22,6 +24,7 @@ class VoiceSynthesizer:
         """
         self.config = config
         self.available_engines = self._check_available_engines()
+        self.set_voice_quality("high")
 
     def _check_available_engines(self) -> Dict[str, bool]:
         """Check which voice synthesis engines are available."""
@@ -35,7 +38,7 @@ class VoiceSynthesizer:
 
         # Check Coqui TTS
         try:
-            import TTS  # noqa: F401
+            import TTS
 
             engines["coqui_tts"] = True
             logger.info("Coqui TTS available")
@@ -44,7 +47,7 @@ class VoiceSynthesizer:
 
         # Check ElevenLabs
         try:
-            import elevenlabs  # noqa: F401
+            import elevenlabs
 
             engines["elevenlabs"] = True
             logger.info("ElevenLabs available")
@@ -53,30 +56,14 @@ class VoiceSynthesizer:
 
         # Check Azure Speech
         try:
-            import azure.cognitiveservices.speech as speechsdk  # noqa: F401
+            import azure.cognitiveservices.speech as speechsdk
 
             engines["azure_speech"] = True
             logger.info("Azure Speech available")
         except ImportError:
             logger.debug("Azure Speech not available")
 
-        # Check So-VITS-SVC
-        try:
-            # This would require the So-VITS-SVC model files
-            engines["so_vits_svc"] = os.path.exists("models/so-vits-svc")
-            if engines["so_vits_svc"]:
-                logger.info("So-VITS-SVC available")
-        except Exception:
-            logger.debug("So-VITS-SVC not available")
-
-        # Check RVC
-        try:
-            # This would require the RVC model files
-            engines["rvc"] = os.path.exists("models/rvc")
-            if engines["rvc"]:
-                logger.info("RVC available")
-        except Exception:
-            logger.debug("RVC not available")
+        engines["freevc"] = engines["coqui_tts"]
 
         return engines
 
@@ -111,7 +98,7 @@ class VoiceSynthesizer:
         self.set_voice_quality(quality)
 
         # Enhanced text preprocessing for better naturalness
-        if self.voice_quality.get("text_preprocessing", True):
+        if engine != "coqui_tts" and self.voice_quality.get("text_preprocessing", True):
             text = self._enhance_text_for_natural_speech(text, **kwargs)
 
         if engine == "coqui_tts" and self.available_engines["coqui_tts"]:
@@ -128,111 +115,33 @@ class VoiceSynthesizer:
             )
         else:
             raise ValueError(
-                f"Engine {engine} not available. "
-                f"Available: {list(self.available_engines.keys())}"
+                f"Engine {engine} not available. Available: {list(self.available_engines.keys())}"
             )
 
-    def _coqui_tts(
-        self,
-        text: str,
-        output_path: Path,
-        voice_name: str,
-        fix_speed: bool = True,
-        **kwargs,
-    ) -> Path:
-        """Use Coqui TTS for text-to-speech with maximum naturalness and emotional expression."""
-        try:
-            from TTS.api import TTS
+    def _coqui_tts(self, text, output_path, voice_name, fix_speed=True, **kwargs):
+        from TTS.api import TTS
 
-            # Enhanced model selection for maximum naturalness and emotional expression
-            preferred_models = [
-                "tts_models/en/vctk/vits",  # Multi-speaker VITS
-                "tts_models/en/ljspeech/fast_pitch",  # FastPitch
-                "tts_models/en/ljspeech/vits",  # VITS
-                "tts_models/en/ljspeech/tacotron2-DDC",  # Fallback
-            ]
-
-            tts = None
-            for model in preferred_models:
-                try:
-                    tts = TTS(model_name=model, progress_bar=False)
-                    logger.info(f"Using enhanced TTS model: {model}")
-                    break
-                except Exception:
-                    continue
-
-            if tts is None:
-                # Fallback to basic model
-                tts = TTS(
-                    model_name="tts_models/en/ljspeech/tacotron2-DDC",
-                    progress_bar=False,
-                )
-                logger.info("Using fallback TTS model")
-
-            # Enhanced text preprocessing for maximum naturalness
-            processed_text = self._preprocess_text_for_tts(text)
-            logger.info(
-                f"Generating speech with enhanced Coqui TTS using voice: {voice_name}"
-            )
-
-            # Enhanced speaker selection for multi-speaker models
-            if hasattr(tts, "speakers") and tts.speakers:
-                # Select speakers known for natural inflection and emotional expression
-                expressive_speakers = [
-                    "p225",
-                    "p226",
-                    "p227",
-                    "p228",
-                    "p229",
-                    "p230",
-                    "p231",
-                    "p232",
-                    "p233",
-                ]
-                speaker = None
-                for sp in expressive_speakers:
-                    if sp in tts.speakers:
-                        speaker = sp
-                        break
-
-                if speaker:
-                    # Use enhanced TTS with speaker selection and emotional parameters
-                    tts.tts_to_file(
-                        text=processed_text,
-                        file_path=str(output_path),
-                        speaker=speaker,
-                        # Enhanced parameters for maximum naturalness
-                        speed=kwargs.get("speed", 1.0),
-                        emotion=kwargs.get("emotion", "Happy"),
-                        # Additional parameters for better quality
-                        length_scale=1.1,  # Slightly longer pauses for naturalness
-                        noise_scale=0.667,  # Balanced clarity and naturalness
-                        noise_w=0.8,  # Voice stability
-                    )
-                else:
-                    tts.tts_to_file(text=processed_text, file_path=str(output_path))
-            else:
-                # For single-speaker models, use enhanced parameters
-                tts.tts_to_file(
-                    text=processed_text,
-                    file_path=str(output_path),
-                    speed=kwargs.get("speed", 1.0),
-                    # Additional parameters for better quality
-                    length_scale=1.1,
-                    noise_scale=0.667,
-                    noise_w=0.8,
-                )
-
-            # Enhanced audio post-processing for better quality
-            if fix_speed:
-                self._fix_audio_speed(output_path)
-
-            logger.info(f"Enhanced speech generated: {output_path}")
-            return output_path
-
-        except Exception as e:
-            logger.error(f"Enhanced Coqui TTS failed: {e}")
-            raise RuntimeError(f"Enhanced Coqui TTS synthesis failed: {e}")
+        tts = TTS(
+            model_name=self.config.get(
+                "coqui_model", "tts_models/en/ljspeech/tacotron2-DDC"
+            ),
+            progress_bar=False,
+        )
+        options = {}
+        if tts.is_multi_speaker:
+            speaker = tts.speakers[0] if voice_name == "default" else voice_name
+            if speaker not in tts.speakers:
+                raise ValueError(f"Unknown speaker: {speaker}")
+            options["speaker"] = speaker
+        elif voice_name != "default":
+            raise ValueError("Selected model does not support named speakers")
+        if tts.is_multi_lingual:
+            options["language"] = kwargs.get("language", "en")
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        tts.tts_to_file(text=text, file_path=str(output_path), **options)
+        if fix_speed:
+            self._fix_audio_speed(output_path)
+        return output_path
 
     def _elevenlabs_tts(
         self, text: str, output_path: Path, voice_name: str, **kwargs
@@ -302,17 +211,11 @@ class VoiceSynthesizer:
             )
             result = synthesizer.speak_text_async(text).get()
 
-            if (
-                result
-                and result.reason == speechsdk.ResultReason.SynthesizingAudioCompleted
-            ):
+            if result.reason == speechsdk.ResultReason.SynthesizingAudioCompleted:
                 logger.info(f"Speech generated: {output_path}")
                 return output_path
             else:
-                reason = (
-                    result.reason if result and hasattr(result, "reason") else "Unknown"
-                )
-                raise RuntimeError(f"Azure Speech synthesis failed: {reason}")
+                raise RuntimeError(f"Azure Speech synthesis failed: {result.reason}")
 
         except Exception as e:
             logger.error(f"Azure Speech TTS failed: {e}")
@@ -347,177 +250,28 @@ class VoiceSynthesizer:
             raise ValueError(f"Voice cloning engine {engine} not available")
 
     def _coqui_voice_cloning(
-        self,
-        source_audio: Path,
-        text: str,
-        output_path: Path,
-        fix_speed: bool = True,
-        **kwargs,
-    ) -> Path:
-        """Use Coqui TTS for voice cloning with enhanced quality parameters for maximum naturalness."""
-        try:
-            from TTS.api import TTS
+        self, source_audio, text, output_path, fix_speed=True, **kwargs
+    ):
+        from TTS.api import TTS
 
-            # Enhanced text preprocessing for better naturalness
-            processed_text = self._preprocess_text_for_tts(text)
-
-            # Apply high-quality parameters for better pitch, timing, and naturalness
-            quality_params = self._get_enhanced_cloning_parameters()
-
-            # Try YourTTS first, but fall back to other models if quality is poor
-            try:
-                # Initialize TTS with voice cloning capability
-                tts = TTS(
-                    model_name="tts_models/multilingual/multi-dataset/your_tts",
-                    progress_bar=False,
-                )
-
-                # Clone voice and generate speech with enhanced parameters
-                logger.info(
-                    f"Cloning voice from {source_audio.name} with YourTTS and enhanced quality parameters"
-                )
-                tts.tts_to_file(
-                    text=processed_text,
-                    file_path=str(output_path),
-                    speaker_wav=str(source_audio),
-                    language="en",
-                    # Enhanced parameters for better naturalness
-                    speed=quality_params.get("speed", 1.0),
-                    # YourTTS specific parameters for better quality
-                    length_scale=quality_params.get(
-                        "length_scale", 1.1
-                    ),  # Natural pauses
-                    noise_scale=quality_params.get(
-                        "noise_scale", 0.667
-                    ),  # Clarity vs naturalness balance
-                    noise_w=0.8,  # Voice stability
-                    # Additional parameters for better pitch and timing
-                    emotion=quality_params.get("emotion", "Neutral"),
-                    emphasis=quality_params.get("emphasis", "moderate"),
-                )
-
-                # Test the quality of the generated audio
-                quality_check = self._analyze_generated_audio_quality(output_path)
-                if quality_check["overall_score"] < 0.5:
-                    logger.warning(
-                        f"YourTTS quality score too low ({quality_check['overall_score']:.2f}), trying alternative model"
-                    )
-                    raise Exception("Quality too low, trying alternative")
-
-            except Exception as e:
-                logger.info(
-                    f"YourTTS failed or quality too low, trying alternative model: {e}"
-                )
-                # Fall back to alternative model for better naturalness
-                self._use_alternative_model_for_cloning(
-                    source_audio, processed_text, output_path, quality_params
-                )
-
-            # Enhanced audio post-processing for better quality
-            if fix_speed:
-                self._fix_audio_speed(output_path)
-
-            # Apply additional audio enhancement for better naturalness
-            self._enhance_audio_naturalness(output_path, quality_params)
-
-            logger.info(f"Enhanced voice cloned and speech generated: {output_path}")
-            return output_path
-
-        except Exception as e:
-            logger.error(f"Enhanced Coqui voice cloning failed: {e}")
-            raise RuntimeError(f"Voice cloning failed: {e}")
-
-    def _use_alternative_model_for_cloning(
-        self,
-        source_audio: Path,
-        text: str,
-        output_path: Path,
-        quality_params: Dict[str, Any],
-    ) -> None:
-        """Use alternative TTS models for better naturalness when YourTTS quality is poor."""
-        try:
-            from TTS.api import TTS
-
-            # Try VITS model which often has better naturalness
-            alternative_models = [
-                "tts_models/en/vctk/vits",  # Multi-speaker VITS - excellent naturalness
-                "tts_models/en/ljspeech/vits",  # VITS - very natural with good emotion
-                "tts_models/en/ljspeech/fast_pitch",  # FastPitch - great prosody and emphasis
-            ]
-
-            for model_name in alternative_models:
-                try:
-                    logger.info(f"Trying alternative model: {model_name}")
-                    tts = TTS(model_name=model_name, progress_bar=False)
-
-                    # For non-cloning models, we'll use the best available speaker
-                    if hasattr(tts, "speakers") and tts.speakers:
-                        # Select a speaker known for natural inflection
-                        natural_speakers = [
-                            "p225",
-                            "p226",
-                            "p227",
-                            "p228",
-                            "p229",
-                        ]
-                        speaker = None
-                        for sp in natural_speakers:
-                            if sp in tts.speakers:
-                                speaker = sp
-                                break
-
-                        if speaker:
-                            tts.tts_to_file(
-                                text=text,
-                                file_path=str(output_path),
-                                speaker=speaker,
-                                speed=quality_params.get("speed", 0.95),
-                                length_scale=quality_params.get("length_scale", 1.15),
-                                noise_scale=quality_params.get("noise_scale", 0.6),
-                                noise_w=quality_params.get("noise_w", 0.75),
-                            )
-                        else:
-                            tts.tts_to_file(
-                                text=text,
-                                file_path=str(output_path),
-                                speed=quality_params.get("speed", 0.95),
-                                length_scale=quality_params.get("length_scale", 1.15),
-                                noise_scale=quality_params.get("noise_scale", 0.6),
-                                noise_w=quality_params.get("noise_w", 0.75),
-                            )
-                    else:
-                        tts.tts_to_file(
-                            text=text,
-                            file_path=str(output_path),
-                            speed=quality_params.get("speed", 0.95),
-                            length_scale=quality_params.get("length_scale", 1.15),
-                            noise_scale=quality_params.get("noise_scale", 0.6),
-                            noise_w=quality_params.get("noise_w", 0.75),
-                        )
-
-                    logger.info(f"Successfully used alternative model: {model_name}")
-                    return
-
-                except Exception as e:
-                    logger.warning(f"Alternative model {model_name} failed: {e}")
-                    continue
-
-            # If all alternatives fail, fall back to basic YourTTS
-            logger.warning("All alternative models failed, using basic YourTTS")
-            tts = TTS(
-                model_name="tts_models/multilingual/multi-dataset/your_tts",
-                progress_bar=False,
-            )
-            tts.tts_to_file(
-                text=text,
-                file_path=str(output_path),
-                speaker_wav=str(source_audio),
-                language="en",
-            )
-
-        except Exception as e:
-            logger.error(f"Alternative model usage failed: {e}")
-            raise RuntimeError(f"Alternative model usage failed: {e}")
+        if not source_audio.is_file():
+            raise FileNotFoundError(source_audio)
+        if output_path.resolve() == source_audio.resolve():
+            raise ValueError("Cloning output must not overwrite the reference audio")
+        tts = TTS(
+            model_name="tts_models/multilingual/multi-dataset/your_tts",
+            progress_bar=False,
+        )
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        tts.tts_to_file(
+            text=text,
+            speaker_wav=str(source_audio),
+            language=kwargs.get("language", "en"),
+            file_path=str(output_path),
+        )
+        if fix_speed:
+            self._fix_audio_speed(output_path)
+        return output_path
 
     def _get_enhanced_cloning_parameters(self) -> Dict[str, Any]:
         """Get enhanced parameters for voice cloning to improve naturalness, pitch, and timing."""
@@ -574,7 +328,7 @@ class VoiceSynthesizer:
             ]
 
             # Run enhancement
-            subprocess.run(cmd, capture_output=True, text=True, check=True)
+            result = subprocess.run(cmd, capture_output=True, text=True, check=True)
 
             # Replace original with enhanced version
             enhanced_path.replace(audio_path)
@@ -590,122 +344,54 @@ class VoiceSynthesizer:
         source_audio: Path,
         target_voice: Path,
         output_path: Path,
-        engine: str = "so_vits_svc",
+        engine: str = "freevc",
         fix_speed: bool = True,
         **kwargs,
     ) -> Path:
-        """Convert one voice to another voice.
-
-        Args:
-            source_audio: Audio file with voice to convert
-            target_voice: Audio file with target voice characteristics
-            output_path: Output audio file path
-            engine: Voice conversion engine to use
-            **kwargs: Additional engine-specific options
-
-        Returns:
-            Path to the converted audio file
-        """
-        if engine == "so_vits_svc" and self.available_engines["so_vits_svc"]:
-            return self._so_vits_svc_convert(
-                source_audio,
-                target_voice,
-                output_path,
-                fix_speed=fix_speed,
-                **kwargs,
+        """Convert speaker identity locally with Coqui FreeVC."""
+        if engine != "freevc":
+            raise NotImplementedError(
+                f"{engine} conversion is not implemented; use freevc"
             )
-        elif engine == "rvc" and self.available_engines["rvc"]:
-            return self._rvc_convert(
-                source_audio,
-                target_voice,
-                output_path,
-                fix_speed=fix_speed,
-                **kwargs,
-            )
-        else:
-            raise ValueError(f"Voice conversion engine {engine} not available")
+        if not self.available_engines.get("freevc"):
+            raise RuntimeError("FreeVC requires Coqui TTS")
+        for reference in (source_audio, target_voice):
+            if not reference.is_file():
+                raise FileNotFoundError(reference)
+            if reference.resolve() == output_path.resolve():
+                raise ValueError(
+                    "Conversion output must not overwrite source or target audio"
+                )
+        if output_path.suffix.lower() != ".wav":
+            raise ValueError("FreeVC output must use a .wav extension")
+        import wave
 
-    def _so_vits_svc_convert(
-        self,
-        source_audio: Path,
-        target_voice: Path,
-        output_path: Path,
-        fix_speed: bool = True,
-        **kwargs,
-    ) -> Path:
-        """Use So-VITS-SVC for voice conversion."""
+        from TTS.api import TTS
+
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(
+            suffix=".wav", dir=output_path.parent, delete=False
+        ) as handle:
+            temporary = Path(handle.name)
         try:
-            # Basic implementation using librosa for pitch shifting
-            # In a full implementation, this would use the actual So-VITS-SVC model
-            import librosa
-            import soundfile as sf
-
-            logger.info(
-                "Converting voice using basic pitch shifting (placeholder for So-VITS-SVC)"
+            tts = TTS(
+                model_name="voice_conversion_models/multilingual/vctk/freevc24",
+                progress_bar=False,
             )
-
-            # Load audio
-            y, sr = librosa.load(source_audio, sr=None)
-
-            # Simple pitch shifting as placeholder
-            # In real So-VITS-SVC, this would be voice conversion
-            y_shifted = librosa.effects.pitch_shift(
-                y, sr=sr, n_steps=2.0
-            )  # Shift up 2 semitones
-
-            # Save the modified audio
-            sf.write(output_path, y_shifted, sr)
-
-            # Fix playback speed if requested
-            if fix_speed:
-                self._fix_audio_speed(output_path)
-
-            return output_path
-
-        except Exception as e:
-            logger.error(f"So-VITS-SVC conversion failed: {e}")
-            raise RuntimeError(f"Voice conversion failed: {e}")
-
-    def _rvc_convert(
-        self,
-        source_audio: Path,
-        target_voice: Path,
-        output_path: Path,
-        fix_speed: bool = True,
-        **kwargs,
-    ) -> Path:
-        """Use RVC for voice conversion."""
-        try:
-            # Basic implementation using librosa for time stretching
-            # In a full implementation, this would use the actual RVC model
-            import librosa
-            import soundfile as sf
-
-            logger.info(
-                "Converting voice using basic time stretching (placeholder for RVC)"
+            tts.voice_conversion_to_file(
+                source_wav=str(source_audio),
+                target_wav=str(target_voice),
+                file_path=str(temporary),
             )
-
-            # Load audio
-            y, sr = librosa.load(source_audio, sr=None)
-
-            # Simple time stretching as placeholder
-            # In real RVC, this would be voice conversion
-            y_stretched = librosa.effects.time_stretch(
-                y, rate=0.8
-            )  # Slow down slightly
-
-            # Save the modified audio
-            sf.write(output_path, y_stretched, sr)
-
-            # Fix playback speed if requested
             if fix_speed:
-                self._fix_audio_speed(output_path)
-
+                self._fix_audio_speed(temporary)
+            with wave.open(str(temporary), "rb") as audio:
+                if audio.getnframes() == 0:
+                    raise RuntimeError("FreeVC produced empty audio")
+            temporary.replace(output_path)
             return output_path
-
-        except Exception as e:
-            logger.error(f"RVC conversion failed: {e}")
-            raise RuntimeError(f"Voice conversion failed: {e}")
+        finally:
+            temporary.unlink(missing_ok=True)
 
     def get_available_voices(self, engine: str = "coqui_tts") -> List[str]:
         """Get list of available voices for a specific engine.
@@ -720,7 +406,13 @@ class VoiceSynthesizer:
             try:
                 from TTS.api import TTS
 
-                return TTS.list_models()
+                tts = TTS(
+                    model_name=self.config.get(
+                        "coqui_model", "tts_models/en/ljspeech/tacotron2-DDC"
+                    ),
+                    progress_bar=False,
+                )
+                return list(tts.speakers) if tts.is_multi_speaker else ["default"]
             except Exception as e:
                 logger.error(f"Failed to get Coqui TTS voices: {e}")
                 return []
@@ -732,11 +424,7 @@ class VoiceSynthesizer:
                 if api_key:
                     set_api_key(api_key)
                     voices_list = voices()
-                    return [
-                        str(voice.name)
-                        for voice in voices_list
-                        if hasattr(voice, "name")
-                    ]
+                    return [voice.name for voice in voices_list]
                 return []
             except Exception as e:
                 logger.error(f"Failed to get ElevenLabs voices: {e}")
@@ -768,15 +456,20 @@ class VoiceSynthesizer:
                 "quality": "high",
                 "requires_credentials": True,
             },
+            "freevc": {
+                "available": self.available_engines["freevc"],
+                "capabilities": ["voice_conversion"],
+                "offline": True,
+            },
             "so_vits_svc": {
                 "available": self.available_engines["so_vits_svc"],
-                "capabilities": ["voice_conversion"],
+                "capabilities": [],
                 "offline": True,
                 "quality": "high",
             },
             "rvc": {
                 "available": self.available_engines["rvc"],
-                "capabilities": ["voice_conversion"],
+                "capabilities": [],
                 "offline": True,
                 "quality": "medium",
             },
@@ -786,6 +479,7 @@ class VoiceSynthesizer:
         """Fix audio playback speed by ensuring correct sample rate and format."""
         try:
             import subprocess
+            import tempfile
 
             # Create temporary file for processing
             temp_path = audio_path.with_suffix(".temp.wav")
@@ -806,7 +500,7 @@ class VoiceSynthesizer:
             ]
 
             # Run FFmpeg command
-            subprocess.run(cmd, capture_output=True, text=True, check=True)
+            result = subprocess.run(cmd, capture_output=True, text=True, check=True)
 
             # Replace original file with fixed version
             temp_path.replace(audio_path)
@@ -897,9 +591,7 @@ class VoiceSynthesizer:
 
         # Add emphasis for important words (capitalized words often indicate emphasis)
         text = re.sub(
-            r"\b([A-Z][a-z]+)\b",
-            r'<emphasis level="moderate">\1</emphasis>',
-            text,
+            r"\b([A-Z][a-z]+)\b", r'<emphasis level="moderate">\1</emphasis>', text
         )
 
         return text
@@ -959,9 +651,7 @@ class VoiceSynthesizer:
 
             # Add emphasis for numbers and important information
             sentence = re.sub(
-                r"\b(\d+)\b",
-                r'<say-as interpret-as="cardinal">\1</say-as>',
-                sentence,
+                r"\b(\d+)\b", r'<say-as interpret-as="cardinal">\1</say-as>', sentence
             )
 
             enhanced_sentences.append(sentence)
@@ -970,6 +660,8 @@ class VoiceSynthesizer:
 
     def _enhance_sentence_structure(self, text: str) -> str:
         """Enhance sentence structure for better prosody."""
+        import re
+
         # Ensure proper sentence endings
         if not text.endswith((".", "!", "?")):
             text += "."
@@ -1032,10 +724,7 @@ class VoiceSynthesizer:
         emotion_markers = {
             "Happy": ['<prosody pitch="+15%" rate="fast">', "</prosody>"],
             "Sad": ['<prosody pitch="-10%" rate="slow">', "</prosody>"],
-            "Angry": [
-                '<prosody pitch="+20%" rate="fast" volume="loud">',
-                "</prosody>",
-            ],
+            "Angry": ['<prosody pitch="+20%" rate="fast" volume="loud">', "</prosody>"],
             "Fearful": [
                 '<prosody pitch="+5%" rate="slow" volume="soft">',
                 "</prosody>",
@@ -1080,6 +769,8 @@ class VoiceSynthesizer:
 
     def _add_breathing_patterns(self, text: str) -> str:
         """Add natural breathing patterns for more realistic speech."""
+        import re
+
         # Add breathing breaks at natural sentence boundaries
         sentences = text.split(".")
         enhanced_sentences = []
@@ -1103,6 +794,8 @@ class VoiceSynthesizer:
 
     def _add_prosody_markers(self, text: str) -> str:
         """Add prosody markers for better inflection and naturalness."""
+        import re
+
         # Add sentence-level prosody variation
         sentences = text.split(".")
         enhanced_sentences = []
@@ -1173,12 +866,7 @@ class VoiceSynthesizer:
             for model in models:
                 if any(
                     keyword in model.lower()
-                    for keyword in [
-                        "vits",
-                        "fast_pitch",
-                        "tacotron2",
-                        "your_tts",
-                    ]
+                    for keyword in ["vits", "fast_pitch", "tacotron2", "your_tts"]
                 ):
                     quality_models.append(model)
 
@@ -1303,7 +991,7 @@ class VoiceSynthesizer:
         engine: str = "coqui_tts",
         quality: str = "high",
     ) -> Path:
-        """Train a reusable voice model from multiple audio files.
+        """Prepare a reusable reference profile (compatibility name; no weights are trained).
 
         Args:
             audio_files: List of audio files to use for training
@@ -1322,10 +1010,12 @@ class VoiceSynthesizer:
     def _train_coqui_voice_model(
         self, audio_files: List[Path], output_dir: Path, quality: str = "high"
     ) -> Path:
-        """Train a Coqui TTS voice model from multiple audio files with enhanced quality control."""
+        """Prepare reference audio and metadata for Coqui voice cloning."""
         try:
             import json
             import shutil
+
+            from TTS.api import TTS
 
             # Create output directory
             output_dir.mkdir(parents=True, exist_ok=True)
@@ -1389,6 +1079,8 @@ class VoiceSynthesizer:
                 "engine": "coqui_tts",
                 "quality": quality,
                 "training_files": len(processed_files),
+                "artifact_type": "reference_voice_profile",
+                "weights_trained": False,
                 "created_date": str(Path().cwd()),
                 "sample_rate": self.voice_quality.get("sample_rate", 44100),
                 "channels": 1,
@@ -1437,7 +1129,9 @@ class VoiceSynthesizer:
             with open(config_path, "w", encoding="utf-8") as f:
                 json.dump(voice_config, f, indent=2)
 
-            logger.info("SUCCESS: Enhanced voice model trained successfully!")
+            logger.info(
+                f"SUCCESS: Reference voice profile prepared (no model weights trained)"
+            )
             logger.info(f"📁 Model saved to: {output_dir}")
             logger.info(f"🎤 Main voice sample: {main_voice_sample}")
             logger.info(
@@ -1730,7 +1424,7 @@ class VoiceSynthesizer:
             ]
 
             # Run FFmpeg command
-            subprocess.run(cmd, capture_output=True, text=True, check=True)
+            result = subprocess.run(cmd, capture_output=True, text=True, check=True)
 
             logger.info(f"Enhanced audio preparation completed for {source_path.name}")
 
@@ -1766,7 +1460,7 @@ class VoiceSynthesizer:
                 str(target_path),
             ]
 
-            subprocess.run(cmd, capture_output=True, text=True, check=True)
+            result = subprocess.run(cmd, capture_output=True, text=True, check=True)
             logger.info(f"Basic audio preparation completed for {source_path.name}")
 
         except Exception as e:
@@ -1867,73 +1561,12 @@ class VoiceSynthesizer:
         return None
 
     def _use_coqui_trained_voice(
-        self,
-        voice_model: Dict[str, Any],
-        text: str,
-        output_path: Path,
-        fix_speed: bool = True,
-        **kwargs,
-    ) -> Path:
-        """Use a trained Coqui TTS voice model with enhanced quality parameters for maximum naturalness."""
-        try:
-            from TTS.api import TTS
-
-            # Get the main voice sample path
-            voice_path = Path(voice_model["path"])
-            main_sample = voice_path / "voice_model" / "main_voice.wav"
-
-            if not main_sample.exists():
-                raise ValueError(f"Main voice sample not found: {main_sample}")
-
-            # Use YourTTS for voice cloning with the trained voice
-            tts = TTS(
-                model_name="tts_models/multilingual/multi-dataset/your_tts",
-                progress_bar=False,
-            )
-
-            # Enhanced text preprocessing for better quality
-            processed_text = self._preprocess_text_for_tts(text)
-
-            # Apply enhanced quality parameters for better naturalness, pitch, and timing
-            quality_params = self._get_enhanced_cloning_parameters()
-
-            # Generate speech using the trained voice with enhanced parameters
-            logger.info(
-                f"Using trained voice '{voice_model['name']}' with enhanced quality parameters"
-            )
-            tts.tts_to_file(
-                text=processed_text,
-                file_path=str(output_path),
-                speaker_wav=str(main_sample),
-                language="en",
-                # Enhanced parameters for better naturalness
-                speed=quality_params.get(
-                    "speed", 0.95
-                ),  # Slightly slower for natural pacing
-                # YourTTS specific parameters for better quality
-                length_scale=quality_params.get("length_scale", 1.15),  # Natural pauses
-                noise_scale=quality_params.get(
-                    "noise_scale", 0.6
-                ),  # Lower for naturalness
-                noise_w=quality_params.get("noise_w", 0.75),  # Balanced stability
-                # Additional parameters for better pitch and timing
-                emotion=quality_params.get("emotion", "Neutral"),
-                emphasis=quality_params.get("emphasis", "moderate"),
-            )
-
-            # Enhanced audio post-processing for better quality
-            if fix_speed:
-                self._fix_audio_speed(output_path)
-
-            # Apply additional audio enhancement for better naturalness
-            self._enhance_audio_naturalness(output_path, quality_params)
-
-            logger.info(f"Enhanced speech generated using trained voice: {output_path}")
-            return output_path
-
-        except Exception as e:
-            logger.error(f"Enhanced trained voice usage failed: {e}")
-            raise RuntimeError(f"Trained voice usage failed: {e}")
+        self, voice_model, text, output_path, fix_speed=True, **kwargs
+    ):
+        reference = Path(voice_model["path"]) / "voice_model" / "main_voice.wav"
+        return self._coqui_voice_cloning(
+            reference, text, output_path, fix_speed, **kwargs
+        )
 
     def create_expressive_speech(
         self,
@@ -1978,15 +1611,11 @@ class VoiceSynthesizer:
             return self.text_to_speech(text, output_path, voice_name, engine, **kwargs)
 
     def _create_advanced_ssml(
-        self,
-        text: str,
-        emotion: str,
-        emphasis: str,
-        speed: float,
-        pitch: int,
-        **kwargs,
+        self, text: str, emotion: str, emphasis: str, speed: float, pitch: int, **kwargs
     ) -> str:
         """Create advanced SSML markup for maximum naturalness and expression."""
+        import re
+
         # Start with SSML wrapper
         ssml = f'<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" xml:lang="en-US">'
 
@@ -2066,6 +1695,8 @@ class VoiceSynthesizer:
         self, sentence: str, index: int, emotion: str, speed: float, pitch: int
     ) -> str:
         """Process individual sentence with natural SSML patterns."""
+        import re
+
         # Clean the sentence
         sentence = sentence.strip()
         if not sentence:
@@ -2118,15 +1749,7 @@ class VoiceSynthesizer:
                 "sorry",
                 "regret",
             ],
-            "Angry": [
-                "angry",
-                "furious",
-                "mad",
-                "upset",
-                "hate",
-                "terrible",
-                "awful",
-            ],
+            "Angry": ["angry", "furious", "mad", "upset", "hate", "terrible", "awful"],
             "Fearful": [
                 "scared",
                 "afraid",
@@ -2135,13 +1758,7 @@ class VoiceSynthesizer:
                 "nervous",
                 "anxious",
             ],
-            "Surprised": [
-                "wow",
-                "amazing",
-                "incredible",
-                "unbelievable",
-                "surprising",
-            ],
+            "Surprised": ["wow", "amazing", "incredible", "unbelievable", "surprising"],
         }
 
         keywords = emotional_keywords.get(emotion, [])
@@ -2222,9 +1839,7 @@ class VoiceSynthesizer:
                     )
                 else:
                     tts.tts_to_file(
-                        text=clean_text,
-                        file_path=str(output_path),
-                        **tts_params,
+                        text=clean_text, file_path=str(output_path), **tts_params
                     )
             else:
                 tts.tts_to_file(
@@ -2537,7 +2152,7 @@ class VoiceSynthesizer:
         engine: str = "coqui_tts",
         quality: str = "high",
     ) -> Path:
-        """Train a voice model with enhanced focus on naturalness, pitch variation, and timing."""
+        """Prepare an enhanced reference profile; no model weights are trained."""
         try:
             if engine == "coqui_tts" and self.available_engines["coqui_tts"]:
                 return self._train_coqui_voice_model_enhanced(
@@ -2552,10 +2167,12 @@ class VoiceSynthesizer:
     def _train_coqui_voice_model_enhanced(
         self, audio_files: List[Path], output_dir: Path, quality: str = "high"
     ) -> Path:
-        """Train a Coqui TTS voice model with enhanced focus on naturalness and expression."""
+        """Prepare enhanced reference audio and metadata for voice cloning."""
         try:
             import json
             import shutil
+
+            from TTS.api import TTS
 
             # Create output directory
             output_dir.mkdir(parents=True, exist_ok=True)
@@ -2628,6 +2245,8 @@ class VoiceSynthesizer:
                 "engine": "coqui_tts",
                 "quality": quality,
                 "training_files": len(processed_files),
+                "artifact_type": "reference_voice_profile",
+                "weights_trained": False,
                 "created_date": str(Path().cwd()),
                 "sample_rate": 48000,  # Higher sample rate for better naturalness
                 "channels": 1,
@@ -2693,7 +2312,7 @@ class VoiceSynthesizer:
                 json.dump(voice_config, f, indent=2)
 
             logger.info(
-                "SUCCESS: Enhanced naturalness voice model trained successfully!"
+                f"SUCCESS: Reference voice profile prepared (no model weights trained)"
             )
             logger.info(f"📁 Model saved to: {output_dir}")
             logger.info(f"🎤 Main voice sample: {main_voice_sample}")
@@ -2739,10 +2358,7 @@ class VoiceSynthesizer:
                     break
 
             if not audio_stream:
-                return {
-                    "naturalness_score": 0.0,
-                    "reason": "No audio stream found",
-                }
+                return {"naturalness_score": 0.0, "reason": "No audio stream found"}
 
             # Calculate naturalness score based on multiple factors
             naturalness_score = 0.0
@@ -2902,7 +2518,7 @@ class VoiceSynthesizer:
             ]
 
             # Run FFmpeg command
-            subprocess.run(cmd, capture_output=True, text=True, check=True)
+            result = subprocess.run(cmd, capture_output=True, text=True, check=True)
 
             logger.info(
                 f"Naturalness-focused audio preparation completed for {source_path.name}"

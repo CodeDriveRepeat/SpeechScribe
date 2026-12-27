@@ -113,8 +113,7 @@ class FileAdapter(AudioAdapter):
             try:
                 prepared_file = self.audio_processor.prepare_audio(file_path)
             except Exception as e:
-                logger.error(f"Failed to prepare audio file {file_path}: {e}")
-                continue
+                raise RuntimeError(f"Failed to prepare audio file {file_path}") from e
 
             # Read audio data
             import wave
@@ -137,188 +136,149 @@ class FileAdapter(AudioAdapter):
                 yield frame
 
             except Exception as e:
-                logger.error(f"Failed to read audio file {file_path}: {e}")
+                raise RuntimeError(f"Failed to read audio file {file_path}") from e
+            finally:
+                self.audio_processor.cleanup_temp_files([prepared_file])
 
     def is_real_time(self) -> bool:
         return False
 
 
-class TeamsAdapter(AudioAdapter):
-    """
-    Adapter for Microsoft Teams meeting audio.
-
-    Mock implementation that simulates Teams meeting connection.
-    In production, replace with actual Microsoft Teams SDK integration.
-    """
+class FFmpegCaptureAdapter(AudioAdapter):
+    """Capture an explicitly selected local device or network audio stream."""
 
     def __init__(
-        self,
-        session_id: str,
-        config: Dict[str, Any],
-        meeting_url: str,
-        credentials: Dict[str, str],
+        self, session_id, config, audio_device, capture_format="pulse", duration=60
     ):
         super().__init__(session_id, config)
-        self.meeting_url = meeting_url
-        self.credentials = credentials
-        self.connected = False
-        # Mock Teams SDK client
-        self.teams_client = None
+        if not audio_device:
+            raise ValueError(
+                "Select an audio device explicitly; meetings are opened in Teams/Zoom separately"
+            )
+        if capture_format not in {
+            "pulse",
+            "alsa",
+            "dshow",
+            "avfoundation",
+            "lavfi",
+            "url",
+        }:
+            raise ValueError("Unsupported capture format")
+        if not 1 <= duration <= 86400:
+            raise ValueError("Capture duration must be between 1 and 86400 seconds")
+        if capture_format == "url":
+            from urllib.parse import urlsplit
 
-    def connect(self) -> bool:
-        """Connect to Teams meeting."""
+            if urlsplit(audio_device).scheme not in {
+                "http",
+                "https",
+                "rtsp",
+                "rtmp",
+                "rtp",
+                "udp",
+                "srt",
+            }:
+                raise ValueError("Unsupported network audio protocol")
+        self.audio_device, self.capture_format, self.duration = (
+            audio_device,
+            capture_format,
+            duration,
+        )
+        self.process = None
+        self.errors = None
+        self.chunk_seconds = config.get("capture_chunk_seconds", 3)
+        if not 0.1 <= self.chunk_seconds <= 30:
+            raise ValueError("Capture chunks must be between 0.1 and 30 seconds")
+
+    def connect(self):
+        import subprocess
+        import tempfile
+
+        self.errors = tempfile.TemporaryFile()
+        command = [
+            "ffmpeg",
+            "-nostdin",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-thread_queue_size",
+            "512",
+        ]
+        if self.capture_format != "url":
+            command += ["-f", self.capture_format]
+        command += [
+            "-i",
+            self.audio_device,
+            "-t",
+            str(self.duration),
+            "-vn",
+            "-ac",
+            "1",
+            "-ar",
+            "16000",
+            "-acodec",
+            "pcm_s16le",
+            "-f",
+            "s16le",
+            "pipe:1",
+        ]
         try:
-            logger.info(f"Connecting to Teams meeting {self.meeting_url}")
-            # Mock connection - in real implementation, use Microsoft Teams SDK
-            # self.teams_client = TeamsSDKClient(self.credentials)
-            # self.teams_client.join_meeting(self.meeting_url)
-            import time
+            self.process = subprocess.Popen(
+                command,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=self.errors,
+            )
+        except Exception:
+            self.errors.close()
+            self.errors = None
+            raise
+        return True
 
-            time.sleep(1)  # Simulate connection time
-            self.connected = True
-            logger.info("Successfully connected to Teams meeting")
-            return True
-        except Exception as e:
-            logger.error(f"Failed to connect to Teams meeting: {e}")
-            return False
+    def get_audio_stream(self):
+        if self.process is None:
+            raise RuntimeError("Connect the capture adapter before reading audio")
+        offset = 0
+        while True:
+            data = self.process.stdout.read(int(16000 * self.chunk_seconds) * 2)
+            if not data:
+                break
+            if len(data) % 2:
+                raise RuntimeError("Capture returned incomplete PCM samples")
+            yield self.create_frame(data, offset * 1000 // 16000)
+            offset += len(data) // 2
+        if self.process.wait() != 0:
+            raise RuntimeError(
+                "FFmpeg capture failed; check the selected device, format and network source"
+            )
 
-    def disconnect(self) -> None:
-        """Disconnect from Teams meeting."""
-        if self.connected:
-            logger.info("Disconnecting from Teams meeting")
-            # Mock disconnect
-            # if self.teams_client:
-            #     self.teams_client.leave_meeting()
-            self.connected = False
-        else:
-            logger.warning("Not connected to Teams meeting")
+    def disconnect(self):
+        import subprocess
 
-    def get_audio_stream(self) -> Iterator[AudioFrame]:
-        """Stream audio from Teams meeting."""
-        if not self.connected:
-            logger.error("Not connected to Teams meeting")
-            return
+        if self.process is not None:
+            if self.process.poll() is None:
+                self.process.terminate()
+                try:
+                    self.process.wait(timeout=2)
+                except subprocess.TimeoutExpired:
+                    self.process.kill()
+                    self.process.wait()
+            self.process.stdout.close()
+            self.process = None
+        if self.errors is not None:
+            self.errors.close()
+            self.errors = None
 
-        logger.info("Starting audio stream from Teams meeting")
-        frame_count = 0
-
-        try:
-            while self.connected:
-                # Mock audio frame - in real implementation, get from Teams SDK
-                # audio_data = self.teams_client.get_audio_frame()
-                mock_audio_data = b"\x00\x01\x02\x03" * 1024  # Mock 4KB audio data
-                timestamp = time.time()
-
-                frame = AudioFrame(
-                    data=mock_audio_data,
-                    timestamp=timestamp,
-                    sample_rate=16000,
-                    channels=1,
-                    format="pcm",
-                )
-
-                yield frame
-                frame_count += 1
-
-                # Simulate real-time streaming
-                time.sleep(0.1)  # 100ms frames
-
-        except Exception as e:
-            logger.error(f"Error in Teams audio stream: {e}")
-        finally:
-            logger.info(f"Teams audio stream ended after {frame_count} frames")
-
-    def is_real_time(self) -> bool:
+    def is_real_time(self):
         return True
 
 
-class ZoomAdapter(AudioAdapter):
-    """
-    Adapter for Zoom meeting audio.
+class TeamsAdapter(FFmpegCaptureAdapter):
+    """Capture the selected device while the user participates in a Teams meeting."""
 
-    Mock implementation that simulates Zoom meeting connection.
-    In production, replace with actual Zoom SDK integration.
-    """
 
-    def __init__(
-        self,
-        session_id: str,
-        config: Dict[str, Any],
-        meeting_id: str,
-        credentials: Dict[str, str],
-    ):
-        super().__init__(session_id, config)
-        self.meeting_id = meeting_id
-        self.credentials = credentials
-        self.connected = False
-        # Mock Zoom SDK client
-        self.zoom_client = None
-
-    def connect(self) -> bool:
-        """Connect to Zoom meeting."""
-        try:
-            logger.info(f"Connecting to Zoom meeting {self.meeting_id}")
-            # Mock connection - in real implementation, use Zoom SDK
-            # self.zoom_client = ZoomSDKClient(self.credentials)
-            # self.zoom_client.join_meeting(self.meeting_id)
-            import time
-
-            time.sleep(1)  # Simulate connection time
-            self.connected = True
-            logger.info("Successfully connected to Zoom meeting")
-            return True
-        except Exception as e:
-            logger.error(f"Failed to connect to Zoom meeting: {e}")
-            return False
-
-    def disconnect(self) -> None:
-        """Disconnect from Zoom meeting."""
-        if self.connected:
-            logger.info("Disconnecting from Zoom meeting")
-            # Mock disconnect
-            # if self.zoom_client:
-            #     self.zoom_client.leave_meeting()
-            self.connected = False
-        else:
-            logger.warning("Not connected to Zoom meeting")
-
-    def get_audio_stream(self) -> Iterator[AudioFrame]:
-        """Stream audio from Zoom meeting."""
-        if not self.connected:
-            logger.error("Not connected to Zoom meeting")
-            return
-
-        logger.info("Starting audio stream from Zoom meeting")
-        frame_count = 0
-
-        try:
-            while self.connected:
-                # Mock audio frame - in real implementation, get from Zoom SDK
-                # audio_data = self.zoom_client.get_audio_frame()
-                mock_audio_data = b"\x00\x01\x02\x03" * 1024  # Mock 4KB audio data
-                timestamp = time.time()
-
-                frame = AudioFrame(
-                    data=mock_audio_data,
-                    timestamp=timestamp,
-                    sample_rate=16000,
-                    channels=1,
-                    format="pcm",
-                )
-
-                yield frame
-                frame_count += 1
-
-                # Simulate real-time streaming
-                time.sleep(0.1)  # 100ms frames
-
-        except Exception as e:
-            logger.error(f"Error in Zoom audio stream: {e}")
-        finally:
-            logger.info(f"Zoom audio stream ended after {frame_count} frames")
-
-    def is_real_time(self) -> bool:
-        return True
+class ZoomAdapter(FFmpegCaptureAdapter):
+    """Capture the selected device while the user participates in a Zoom meeting."""
 
 
 class AdapterFactory:
@@ -336,15 +296,17 @@ class AdapterFactory:
             file_paths = kwargs.get("file_paths", [])
             return FileAdapter(session_id, config, file_paths)
 
-        elif source_type == "teams":
-            meeting_url = kwargs.get("meeting_url", "")
-            credentials = kwargs.get("credentials", {})
-            return TeamsAdapter(session_id, config, meeting_url, credentials)
-
-        elif source_type == "zoom":
-            meeting_id = kwargs.get("meeting_id", "")
-            credentials = kwargs.get("credentials", {})
-            return ZoomAdapter(session_id, config, meeting_id, credentials)
+        elif source_type in {"teams", "zoom", "microphone", "broadcast"}:
+            adapter = {"teams": TeamsAdapter, "zoom": ZoomAdapter}.get(
+                source_type, FFmpegCaptureAdapter
+            )
+            return adapter(
+                session_id,
+                config,
+                kwargs.get("audio_device", ""),
+                kwargs.get("capture_format", "pulse"),
+                kwargs.get("duration", 60),
+            )
 
         else:
             raise ValueError(f"Unsupported source type: {source_type}")
