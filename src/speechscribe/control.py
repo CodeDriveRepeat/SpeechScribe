@@ -99,7 +99,7 @@ class EngineRegistry:
 
     def _initialize_engines(self):
         self.engines["whisper"] = EngineCapability(
-            streaming_support=False,
+            streaming_support=True,
             batch_support=True,
             diarization_support=False,
             translation_support=True,
@@ -115,7 +115,7 @@ class EngineRegistry:
                 "zh",
                 "ko",
             ],
-            latency_ms=5000,
+            latency_ms=None,
             environment_support={
                 Environment.OFFLINE,
                 Environment.AZURE,
@@ -167,7 +167,7 @@ class EngineRegistry:
                 "ar",
                 "hi",
             ],
-            latency_ms=100,
+            latency_ms=None,
             environment_support={Environment.AZURE},
             tts_support=True,
         )
@@ -210,6 +210,13 @@ class ProfileRegistry:
         self._initialize_profiles()
 
     def _initialize_profiles(self):
+        self.profiles["local_live_captions"] = Profile(
+            name="local_live_captions",
+            description="Chunked local captions from a selected audio device",
+            latency_requirement=LatencyRequirement.NEAR_REALTIME,
+            streaming_required=True,
+            environment_constraints={Environment.LOCAL, Environment.OFFLINE},
+        )
         self.profiles["enterprise_meeting_live"] = Profile(
             name="enterprise_meeting_live",
             description="Real-time transcription for enterprise meetings",
@@ -283,12 +290,14 @@ class RecommendationEngine:
             return Environment.OFFLINE
         return Environment.LOCAL
 
-    def recommend_configuration(self, profile_name: str) -> Dict[str, Any]:
+    def recommend_configuration(
+        self, profile_name: str, environment: Optional[Environment] = None
+    ) -> Dict[str, Any]:
         profile = self.profile_registry.get_profile(profile_name)
         if not profile:
             raise ValueError(f"Unknown profile: {profile_name}")
 
-        environment = self.detect_environment()
+        environment = environment or self.detect_environment()
         if (
             profile.environment_constraints
             and environment not in profile.environment_constraints

@@ -208,6 +208,13 @@ class TranscriptionManager:
                     target: translator.translate(segment["text"], source, target)
                     for target in targets
                 }
+        if kwargs.get("summarize", self.config.get("summarize", False)):
+            from .summarization import summarize
+
+            metadata["summary"] = summarize(
+                [segment["text"] for segment in segments],
+                kwargs.get("summary_sentences", 5),
+            )
         return segments, metadata
 
     def _transcribe_speakers(self, audio_path, **kwargs):

@@ -1,5 +1,8 @@
 # SpeechScribe review and local-workflow repairs
 
+This document records the initial repair. See [the follow-up implementation and
+acceptance](REMAINING-FEATURES.md) for the current feature status.
+
 Reviewed 2026-12-27 against main commit
 `98f5503959ad6d64066fa9d63c73268f232af43e`.
 

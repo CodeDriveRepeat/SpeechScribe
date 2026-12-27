@@ -256,6 +256,10 @@ class OutputFormatter:
                 logger.error(f"Failed to write {format_type} format: {e}")
                 raise
 
+        if metadata and metadata.get("summary"):
+            summary_path = base_path.with_name(f"{base_path.name}_summary.md")
+            summary_path.write_text(metadata["summary"] + "\n", encoding="utf-8")
+            output_files.append(summary_path)
         targets = sorted(
             {lang for segment in segments for lang in segment.get("translations", {})}
         )
@@ -269,7 +273,14 @@ class OutputFormatter:
                     translated,
                     base_path.with_name(f"{base_path.name}.{target}"),
                     formats,
-                    {**(metadata or {}), "language": target},
+                    {
+                        **{
+                            key: value
+                            for key, value in (metadata or {}).items()
+                            if key != "summary"
+                        },
+                        "language": target,
+                    },
                 )
             )
         return output_files

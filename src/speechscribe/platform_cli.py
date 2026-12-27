@@ -62,7 +62,10 @@ def platform_cli(ctx, verbose, quiet):
 
 @platform_cli.command()
 @click.argument("profile", type=str)
-@click.argument("source_type", type=click.Choice(["file", "teams", "zoom"]))
+@click.argument(
+    "source_type",
+    type=click.Choice(["file", "teams", "zoom", "microphone", "broadcast"]),
+)
 @click.option(
     "--output-dir",
     "-o",
@@ -78,7 +81,9 @@ def platform_cli(ctx, verbose, quiet):
     help="Audio file path (for file source)",
 )
 @click.option("--meeting-url", type=str, help="Meeting URL (for teams/zoom sources)")
-@click.option("--asr-engine", type=click.Choice(["whisper", "vibevoice_asr"]))
+@click.option(
+    "--asr-engine", type=click.Choice(["whisper", "vibevoice_asr", "azure_speech"])
+)
 @click.option("--language", help="Source language for translation (e.g. en)")
 @click.option(
     "--target-language",
@@ -87,6 +92,26 @@ def platform_cli(ctx, verbose, quiet):
 )
 @click.option("--device", type=click.Choice(["auto", "cpu", "cuda", "mps"]))
 @click.option("--local-files-only", is_flag=True, help="Use cached models only")
+@click.option("--environment", type=click.Choice(["local", "offline", "azure"]))
+@click.option("--summarize", is_flag=True, help="Write an extractive summary")
+@click.option(
+    "--audio-device", help="Explicit local device or broadcast URL to capture"
+)
+@click.option(
+    "--capture-format",
+    type=click.Choice(["pulse", "alsa", "dshow", "avfoundation", "lavfi", "url"]),
+    default="pulse",
+)
+@click.option(
+    "--duration",
+    default=60,
+    type=click.IntRange(1, 86400),
+    help="Capture duration in seconds",
+)
+@click.option("--azure-language", default="en-US", help="Azure recognition locale")
+@click.option(
+    "--model", type=click.Choice(["tiny", "base", "small", "medium", "large-v3"])
+)
 @click.pass_context
 def process(
     ctx,
@@ -103,14 +128,27 @@ def process(
     target_language,
     device,
     local_files_only,
+    environment,
+    summarize,
+    audio_device,
+    capture_format,
+    duration,
+    azure_language,
+    model,
 ):
     """Process audio with the specified profile and source."""
     config = ctx.obj["config"]
-    options = dict(config.config)
+    options = {
+        **config.config,
+        "summarize": summarize,
+        "azure_language": azure_language,
+    }
     for key, value in (
         ("asr_engine", asr_engine),
+        ("model", model),
         ("language", language),
         ("device", device),
+        ("environment", environment),
     ):
         if value is not None:
             options[key] = value
@@ -131,18 +169,18 @@ def process(
     source_kwargs = {}
     if source_type == "file" and file_path:
         source_kwargs["file_paths"] = [file_path]
-    elif source_type in ["teams", "zoom"] and meeting_url:
-        source_kwargs["meeting_url" if source_type == "teams" else "meeting_id"] = (
-            meeting_url
-        )
-        # TODO: Add credentials handling
-        source_kwargs["credentials"] = {}  # Placeholder
+    elif source_type != "file" and audio_device:
+        source_kwargs = {
+            "audio_device": audio_device,
+            "capture_format": capture_format,
+            "duration": duration,
+        }
     else:
         click.echo(f"Missing required parameters for {source_type} source")
         raise click.ClickException("Missing required source parameters")
 
-    # Build delivery config
-    delivery_config = {}
+    # Keep a transcript artifact even when live delivery is not configured.
+    delivery_config = {"output_dir": str(output_dir or Path("transcripts"))}
     if output_dir:
         delivery_config["output_dir"] = str(output_dir)
     if webhook_url:
@@ -284,6 +322,21 @@ def transcribe_legacy(ctx, audio_file, model, device, output_dir):
             "Transcription failed. See speechscribe.log for details.",
             e,
         )
+
+
+@platform_cli.command()
+@click.option("--port", default=8765, type=click.IntRange(1024, 65535))
+def caption_server(port):
+    """Serve the local browser caption viewer on 127.0.0.1."""
+    import asyncio
+
+    from .captions import serve_captions
+
+    click.echo(f"Caption viewer: http://127.0.0.1:{port}")
+    try:
+        asyncio.run(serve_captions(port))
+    except KeyboardInterrupt:
+        pass
 
 
 if __name__ == "__main__":

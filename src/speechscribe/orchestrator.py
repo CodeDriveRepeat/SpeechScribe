@@ -58,12 +58,11 @@ class SpeechScribeOrchestrator:
 
         adapter = None
         try:
-            # Get recommendations
-            rec_config = self.recommender.recommend_configuration(profile_name)
-            logger.info(
-                f"Recommended engine: {rec_config['engine']} for "
-                f"environment: {rec_config['environment'].value}"
-            )
+            options = {
+                **self.config,
+                "tts_enabled": delivery_config.get("tts_enabled", False),
+            }
+            pipeline = SpeechPipeline(profile_name, options)
 
             # Create ingestion adapter
             adapter = AdapterFactory.create_adapter(
@@ -74,43 +73,64 @@ class SpeechScribeOrchestrator:
             if not adapter.connect():
                 raise RuntimeError(f"Failed to connect to {source_type} source")
 
-            # Get audio frames
-            audio_frames = list(adapter.get_audio_stream())
-            logger.info(f"Received {len(audio_frames)} audio frames")
+            from .control import ProfileRegistry
 
-            # Process through pipeline
-            pipeline = SpeechPipeline(profile_name, self.config)
-            segments = pipeline.process_audio_frames(audio_frames)
-            logger.info(f"Generated {len(segments)} transcript segments")
-
-            # Create session metadata
+            profile = ProfileRegistry().get_profile(profile_name)
             metadata = SessionMetadata(
                 session_id=session_id,
                 created_at=datetime.now(),
                 source_type=source_type,
                 profile_name=profile_name,
                 engine_name=pipeline.engine_name,
-                total_segments=len(segments),
-                languages_detected=list(
-                    set(s.language for s in segments if s.language)
-                ),
-                speakers_identified=list(
-                    set(s.speaker_id for s in segments if s.speaker_id)
-                ),
             )
-
-            # Set up delivery
-            delivery_manager = DeliveryManager(self.config)
-            self._configure_delivery(delivery_manager, delivery_config)
-
-            # Deliver outputs
-            if delivery_manager.deliver_all(segments, metadata):
-                logger.info(f"Session {session_id} completed successfully")
+            segments = []
+            if profile.streaming_required:
+                live_delivery = DeliveryManager(self.config)
+                live_config = {
+                    key: value
+                    for key, value in delivery_config.items()
+                    if key in {"live_caption_url", "webhook_url"}
+                }
+                self._configure_delivery(live_delivery, live_config)
+                try:
+                    for segment in pipeline.process_stream(adapter.get_audio_stream()):
+                        segments.append(segment)
+                        metadata.total_segments = len(segments)
+                        if not live_delivery.deliver_all([segment], metadata):
+                            raise RuntimeError("Live transcript delivery failed")
+                except KeyboardInterrupt:
+                    metadata.interrupted = True
+                final_config = {
+                    key: value
+                    for key, value in delivery_config.items()
+                    if key not in {"live_caption_url", "webhook_url"}
+                }
             else:
+                if adapter.is_real_time():
+                    raise ValueError("Live audio sources require a streaming profile")
+                segments = pipeline.process_audio_frames(
+                    list(adapter.get_audio_stream())
+                )
+                final_config = delivery_config
+            metadata.total_segments = len(segments)
+            metadata.languages_detected = sorted(
+                {segment.language for segment in segments if segment.language}
+            )
+            metadata.speakers_identified = sorted(
+                {segment.speaker_id for segment in segments if segment.speaker_id}
+            )
+            if hasattr(pipeline, "summarize"):
+                metadata.summary = pipeline.summarize(segments)
+            delivery_manager = DeliveryManager(self.config)
+            self._configure_delivery(delivery_manager, final_config)
+            if not delivery_manager.deliver_all(segments, metadata):
                 raise RuntimeError(
                     f"Session {session_id} failed to deliver required outputs"
                 )
+            logger.info("Session %s completed successfully", session_id)
 
+            if metadata.interrupted:
+                raise KeyboardInterrupt
             return session_id
 
         except Exception as e:

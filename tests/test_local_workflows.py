@@ -168,6 +168,7 @@ def test_orchestrator_delivery_failure_disconnects(monkeypatch):
 
     adapter = Mock()
     adapter.get_audio_stream.return_value = []
+    adapter.is_real_time.return_value = False
     monkeypatch.setattr(
         orchestrator.AdapterFactory, "create_adapter", lambda *args, **kwargs: adapter
     )

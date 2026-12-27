@@ -1,11 +1,14 @@
 # SpeechScribe
 
 An MIT-licensed Python toolkit for local transcription, speaker-aware transcripts,
-caption exports, text translation, and voice workflows.
+caption exports, text translation, live capture, and voice workflows.
+
+Project site: [SpeechScribe on GitHub Pages](https://codedriverepeat.github.io/SpeechScribe/).
 
 **Development preview.** The local workflows below are implemented on this branch.
 See [review and validation](docs/REVIEW.md) for the original defects, test evidence,
-and remaining work. This is a CLI/package project; it does not include a desktop GUI.
+and qualification boundaries. The Python CLI/package is accompanied by an optional
+[Rust/egui desktop application](desktop/README.md).
 
 ## What is available
 
@@ -17,7 +20,11 @@ and remaining work. This is a CLI/package project; it does not include a desktop
 - Local Marian text translation for available language-pair models. Each target
   gets separate caption/transcript exports; JSON preserves source translations.
 - Coqui TTS, reference-based YourTTS cloning, and FreeVC speaker conversion.
-- Reusable reference voice profiles. These **do not fine-tune model weights**.
+- Reusable reference voice profiles, plus real single-speaker Tacotron2 fine-tuning
+  from labeled recordings through a separate training command.
+- Local Teams/Zoom audio-device capture, chunked Whisper captions, Azure continuous
+  conversation transcription, and an acknowledged WebSocket caption viewer.
+- Extractive summaries and enforced pipeline-plan validation before opening sources.
 - A profile-based platform CLI with JSON, TXT, SRT and VTT file delivery.
 
 Models and runtimes must be downloaded before offline operation. Cloud voice
@@ -121,6 +128,96 @@ but report unavailable; neither is implemented. The `train-voice`,
 reference-profile workflows. Emotion/prosody flags are backend-dependent and are
 not a guarantee of emotional expression or naturalness.
 
+## Fine-tune model weights
+
+`prepare-voice` continues to prepare reference profiles. To actually update neural
+model weights, supply a compatible **single-speaker Tacotron2** config/checkpoint
+and a transcribed LJSpeech-style dataset:
+
+```text
+my_dataset/
+  metadata.csv
+  wavs/
+    sample001.wav
+    sample002.wav
+```
+
+Each metadata row is `sample001|original text|normalized text`. WAVs must be mono,
+16-bit PCM at the pretrained model's sample rate. Two samples are sufficient for
+a smoke test, not a useful voice model. Use a representative labeled dataset for
+quality evaluation. Keep output separate from your dataset and pretrained files.
+
+```bash
+speechscribe fine-tune-voice ./my_dataset --config-path /path/to/config.json --checkpoint /path/to/model.pth --output ./my_trained_model --epochs 10
+speechscribe speak-model ./my_trained_model "A sentence to synthesize." --output trained.wav
+```
+
+The trainer restores matching weights strictly, runs optimizer steps, and registers
+`model.json` only after a checkpoint is saved. Reference profiles and trained-model
+artifacts remain distinct. Training uses local TensorBoard logging. Only load
+checkpoints you trust. Other architectures are not accepted by this training path.
+
+## Live meetings and captions
+
+Live Teams/Zoom support captures an **explicitly selected audio device** while you
+participate in the normal meeting app. It does not join meetings as an SDK bot or
+call Teams/Zoom service APIs. Choose a loopback/mixed device that includes the
+participants you intend to capture; a microphone alone usually misses remote
+participants. Capture only meetings you are permitted to record.
+
+```bash
+pip install -e ".[live]"
+
+# Start a local viewer, then open http://127.0.0.1:8765
+speechscribe-platform caption-server
+
+# In a second terminal, on Linux with PulseAudio/PipeWire-Pulse:
+# use `pactl list short sources` to find the actual device name.
+speechscribe-platform process local_live_captions teams --audio-device "YOUR_MONITOR_SOURCE" --capture-format pulse --duration 60 --output-dir ./captions --live-captions ws://127.0.0.1:8765
+```
+
+Use source type `zoom` for a Zoom meeting, `microphone` for another local capture,
+or `broadcast` with `--capture-format url` for a supported FFmpeg network audio
+URL. Windows uses `dshow`; macOS uses `avfoundation`. Device names and loopback
+availability depend on the host. The app does not install or configure audio drivers.
+Duration is bounded (default 60 seconds). Ctrl+C saves collected transcript segments
+with `interrupted: true`, then exits with an interrupt status.
+
+Whisper produces **chunked** live output with a three-second input window plus
+inference time. Chunk boundaries can split words; this is not a subsecond streaming
+model and does not provide stable cross-chunk speaker identities. The caption
+viewer is loopback-only and keeps recent captions in memory. Its WebSocket protocol
+accepts `type: transcript`, `session_id`, and a `segments` array, and acknowledges
+accepted packets. Final file exports contain the complete collected transcript.
+
+For Azure's native continuous conversation transcription:
+
+```bash
+pip install -e ".[azure,live]"
+# Set AZURE_SPEECH_KEY and AZURE_SPEECH_REGION in your environment.
+speechscribe-platform process enterprise_meeting_live teams --environment azure --asr-engine azure_speech --azure-language en-US --audio-device "YOUR_MONITOR_SOURCE" --capture-format pulse --duration 60 --output-dir ./captions --live-captions ws://127.0.0.1:8765
+```
+
+Azure receives audio when this cloud backend is explicitly selected and may incur
+provider charges. Cloud speech is rejected in offline/local pipeline plans. Azure
+recognition locales (e.g. `en-US`) are separate from two-letter translation language
+codes. Service cancellation, unknown required speaker IDs, feed failures and final
+result timeouts are surfaced as errors. Live Azure acceptance requires your own
+Speech resource; no subscription was provisioned by this project.
+
+## Summaries and desktop review
+
+```bash
+speechscribe transcribe meeting.wav --summarize --formats json --formats md
+cargo run --manifest-path desktop/Cargo.toml
+```
+
+Summaries select original sentences; they do not invent action items or decisions.
+They are exported as a separate `_summary.md` artifact. The desktop app provides
+transcription, voice tasks, fine-tuning, live captions, and JSON transcript review.
+You can edit per-segment speaker labels, inspect translations, and save a new copy.
+It starts the installed CLI as your ordinary user and shows processing activity.
+
 ## Platform API and CLI
 
 ```bash
@@ -141,14 +238,20 @@ segments, metadata = transcribe_audio("recording.wav", model="small", device="cp
 results = batch_transcribe(["first.wav", "second.wav"], model="small")
 ```
 
-## Remaining work
+## Validation and integration boundaries
 
-Teams/Zoom capture, live-caption transport, SIP/WebRTC/broadcast ingestion, Azure
-ASR, summarization, a desktop GUI, and model-weight fine-tuning are unfinished.
-The registry includes planned Azure capabilities; listing them does not make an
-Azure ASR adapter executable. Plan validation is a separate API and is not yet an
-enforced policy gate in the orchestrator. Do not treat the platform as a validated
-enterprise governance or air-gap solution.
+Pipeline plans are validated before source connection/model loading. Required
+stages, execution mode, engine/profile compatibility, stage ordering, resource
+limits and environment restrictions are checked. These software checks do not
+establish organizational compliance, latency guarantees, or air-gap certification.
+
+Local capture and the caption transport are implemented. Direct Teams bots, Zoom
+RTMS service deployments, SIP call setup, and WebRTC signaling are separate
+integrations and are not implemented by the local-device adapters. Broadcast
+support is limited to audio sources FFmpeg can open. Real Windows/macOS loopback
+capture, live Azure service behavior, GPU acceleration, long recordings and voice
+quality still require target-environment qualification. The test suite uses SDK
+callback doubles for cloud behavior; no live Azure credentials are bundled.
 
 Publishing queues, thumbnails, cloud-folder watching and social-platform uploads
 are outside this project's scope. See [scope](docs/SCOPE.md).
@@ -161,7 +264,8 @@ pytest tests/
 ```
 
 The regular suite uses test doubles for heavy models and real FFmpeg checks where
-available. It does not download models or require cloud credentials. See the
+available. Run loopback integration tests with `SPEECHSCRIBE_NETWORK_TESTS=1 pytest tests/`
+after installing the `live` extra. The Rust app has separate `cargo test` checks. It does not download models or require cloud credentials. See the
 [review](docs/REVIEW.md) for separately recorded real CPU smoke tests.
 
 ## License and acknowledgments

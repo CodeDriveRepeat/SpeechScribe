@@ -56,6 +56,10 @@ class FileOutputAdapter(OutputAdapter):
                 self._write_text(
                     translated, self.output_dir / f"{base_name}.{target}.txt"
                 )
+            if metadata.summary:
+                (self.output_dir / f"{base_name}_summary.md").write_text(
+                    metadata.summary + "\n", encoding="utf-8"
+                )
             logger.info("Delivered transcript to %s", self.output_dir)
             return True
         except Exception as exc:
@@ -120,8 +124,37 @@ class LiveCaptionAdapter(OutputAdapter):
     def deliver(
         self, segments: List[TranscriptSegment], metadata: SessionMetadata
     ) -> bool:
-        logger.warning("Live caption delivery is not yet implemented")
-        return False
+        try:
+            import time
+            from urllib.parse import urlsplit
+
+            from websockets.sync.client import connect
+
+            if urlsplit(self.target_url).scheme not in {"ws", "wss"}:
+                raise ValueError("Caption delivery requires a ws:// or wss:// URL")
+            packet = {
+                "type": "transcript",
+                "session_id": metadata.session_id,
+                "segments": [segment.to_dict() for segment in segments],
+            }
+            with connect(
+                self.target_url, open_timeout=10, close_timeout=2, max_size=1024 * 1024
+            ) as connection:
+                connection.send(json.dumps(packet))
+                deadline = time.monotonic() + 10
+                while time.monotonic() < deadline:
+                    acknowledgment = json.loads(
+                        connection.recv(timeout=max(0.1, deadline - time.monotonic()))
+                    )
+                    if (
+                        acknowledgment.get("type") == "ack"
+                        and acknowledgment.get("session_id") == metadata.session_id
+                    ):
+                        return True
+                raise TimeoutError("Caption server did not acknowledge delivery")
+        except Exception as exc:
+            logger.error("Live caption delivery failed (%s)", type(exc).__name__)
+            return False
 
 
 class WebhookAdapter(OutputAdapter):
@@ -133,21 +166,29 @@ class WebhookAdapter(OutputAdapter):
         self, segments: List[TranscriptSegment], metadata: SessionMetadata
     ) -> bool:
         try:
-            import requests
+            from urllib.parse import urlsplit
+            from urllib.request import Request, urlopen
 
-            response = requests.post(
-                self.webhook_url,
-                json={
+            if urlsplit(self.webhook_url).scheme not in {"http", "https"}:
+                raise ValueError("Webhooks require an HTTP(S) URL")
+            payload = json.dumps(
+                {
                     "metadata": metadata.to_dict(),
                     "segments": [segment.to_dict() for segment in segments],
-                },
+                }
+            ).encode("utf-8")
+            request = Request(
+                self.webhook_url,
+                data=payload,
                 headers={"Content-Type": "application/json"},
-                timeout=10,
+                method="POST",
             )
-            response.raise_for_status()
+            with urlopen(request, timeout=10) as response:
+                if not 200 <= response.status < 300:
+                    raise RuntimeError("Webhook delivery was not accepted")
             return True
         except Exception as exc:
-            logger.error("Webhook delivery failed: %s", exc)
+            logger.error("Webhook delivery failed (%s)", type(exc).__name__)
             return False
 
 

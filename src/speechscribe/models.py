@@ -138,6 +138,8 @@ class SessionMetadata:
     total_segments: int = 0
     languages_detected: List[str] = field(default_factory=list)
     speakers_identified: List[str] = field(default_factory=list)
+    summary: Optional[str] = None
+    interrupted: bool = False
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -150,4 +152,6 @@ class SessionMetadata:
             "total_segments": self.total_segments,
             "languages_detected": self.languages_detected,
             "speakers_identified": self.speakers_identified,
+            "summary": self.summary,
+            "interrupted": self.interrupted,
         }
