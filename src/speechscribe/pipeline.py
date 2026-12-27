@@ -45,12 +45,7 @@ class AudioNormalizationStage(PipelineStage):
         errors = []
         for frame in audio_frames:
             if frame.sample_rate != 16000 or frame.channels != 1:
-                logger.warning(
-                    "Frame %s is %s Hz/%s channel(s); canonical resampling is not yet implemented",
-                    frame.stream_id,
-                    frame.sample_rate,
-                    frame.channels,
-                )
+                raise ValueError("Normalize audio to 16 kHz mono PCM before processing")
         return self._create_result(
             segments=[],
             metadata={"normalized_frames": len(audio_frames)},
@@ -101,9 +96,9 @@ class DiarizationStage(PipelineStage):
         start_time = time.time()
         for segment in segments:
             if segment.speaker_id is None:
-                segment.speaker_id = "speaker_1"
-                segment.speaker_label = "Speaker 1"
-                segment.metadata["diarization_fallback"] = True
+                raise RuntimeError(
+                    "Diarization requires native speaker labels; use vibevoice_asr"
+                )
 
         speakers = {s.speaker_id for s in segments if s.speaker_id}
         return self._create_result(
@@ -117,15 +112,18 @@ class TranslationStage(PipelineStage):
     def __init__(self, config: Dict[str, Any], target_languages: List[str]):
         super().__init__("translation", config)
         self.target_languages = target_languages
+        from .translation import MarianTranslator
+
+        self.translator = MarianTranslator(config)
 
     def process(self, segments: List[TranscriptSegment]) -> ProcessingResult:
         start_time = time.time()
-        # Existing translation behavior is retained until a real translation
-        # backend is selected. Do not attribute translation to VibeVoice ASR.
         for segment in segments:
             for lang in self.target_languages:
-                segment.translations.setdefault(
-                    lang, f"[Translation backend not configured]: {segment.text}"
+                segment.translations[lang] = self.translator.translate(
+                    segment.text,
+                    self.config.get("language") or segment.language,
+                    lang,
                 )
         return self._create_result(
             segments=segments,
@@ -164,13 +162,26 @@ class SpeechPipeline:
         rec = RecommendationEngine().recommend_configuration(self.profile_name)
         profile = rec["profile"]
         engine = self.config.get("asr_engine") or rec["engine"]
+        from .control import EngineRegistry
+
+        capability = EngineRegistry().engines.get(engine)
+        if capability is None or not capability.supports_profile(
+            profile, rec["environment"]
+        ):
+            raise ValueError(
+                f"ASR engine {engine} does not satisfy profile {self.profile_name}"
+            )
+        self.engine_name = engine
 
         self.stages.append(AudioNormalizationStage(self.config))
         self.stages.append(ASRStage(self.config, engine))
         if profile.diarization_required:
             self.stages.append(DiarizationStage(self.config))
-        if profile.translation_required:
-            self.stages.append(TranslationStage(self.config, profile.translation_languages))
+        targets = self.config.get(
+            "translation_languages", profile.translation_languages
+        )
+        if targets:
+            self.stages.append(TranslationStage(self.config, targets))
         self.stages.append(PostProcessingStage(self.config))
 
         logger.info(
@@ -180,16 +191,23 @@ class SpeechPipeline:
             engine,
         )
 
-    def process_audio_frames(self, audio_frames: List[AudioFrame]) -> List[TranscriptSegment]:
+    def process_audio_frames(
+        self, audio_frames: List[AudioFrame]
+    ) -> List[TranscriptSegment]:
         current_data: Any = audio_frames
         for stage in self.stages:
             result = stage.process(current_data)
             if result.errors:
-                logger.warning("Stage %s errors: %s", stage.name, result.errors)
-            if result.segments:
+                raise RuntimeError(
+                    f"Stage {stage.name} failed: {'; '.join(result.errors)}"
+                )
+            if not isinstance(stage, AudioNormalizationStage):
                 current_data = result.segments
 
-        if current_data and isinstance(current_data, list) and isinstance(current_data[0], TranscriptSegment):
+        if (
+            current_data
+            and isinstance(current_data, list)
+            and isinstance(current_data[0], TranscriptSegment)
+        ):
             return current_data
-        logger.error("Pipeline did not produce transcript segments")
         return []

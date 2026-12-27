@@ -56,6 +56,7 @@ class SpeechScribeOrchestrator:
         session_id = str(uuid.uuid4())
         logger.info(f"Starting session {session_id} with profile {profile_name}")
 
+        adapter = None
         try:
             # Get recommendations
             rec_config = self.recommender.recommend_configuration(profile_name)
@@ -88,7 +89,7 @@ class SpeechScribeOrchestrator:
                 created_at=datetime.now(),
                 source_type=source_type,
                 profile_name=profile_name,
-                engine_name=rec_config["engine"],
+                engine_name=pipeline.engine_name,
                 total_segments=len(segments),
                 languages_detected=list(
                     set(s.language for s in segments if s.language)
@@ -106,16 +107,18 @@ class SpeechScribeOrchestrator:
             if delivery_manager.deliver_all(segments, metadata):
                 logger.info(f"Session {session_id} completed successfully")
             else:
-                logger.warning(f"Session {session_id} completed with delivery issues")
-
-            # Cleanup
-            adapter.disconnect()
+                raise RuntimeError(
+                    f"Session {session_id} failed to deliver required outputs"
+                )
 
             return session_id
 
         except Exception as e:
             logger.error(f"Session {session_id} failed: {e}")
             raise
+        finally:
+            if adapter is not None:
+                adapter.disconnect()
 
     def _configure_delivery(
         self, delivery_manager: DeliveryManager, delivery_config: Dict[str, Any]
@@ -156,7 +159,7 @@ def transcribe_file(
     from .config import Config
 
     config = Config()
-    orchestrator = SpeechScribeOrchestrator(config.__dict__)
+    orchestrator = SpeechScribeOrchestrator({**config.config, **kwargs})
 
     delivery_config = {}
     if output_dir:
@@ -182,7 +185,7 @@ def batch_transcribe_files(
     from .config import Config
 
     config = Config()
-    orchestrator = SpeechScribeOrchestrator(config.__dict__)
+    orchestrator = SpeechScribeOrchestrator({**config.config, **kwargs})
 
     delivery_config = {}
     if output_dir:

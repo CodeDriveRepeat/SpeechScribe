@@ -113,8 +113,7 @@ class FileAdapter(AudioAdapter):
             try:
                 prepared_file = self.audio_processor.prepare_audio(file_path)
             except Exception as e:
-                logger.error(f"Failed to prepare audio file {file_path}: {e}")
-                continue
+                raise RuntimeError(f"Failed to prepare audio file {file_path}") from e
 
             # Read audio data
             import wave
@@ -137,7 +136,9 @@ class FileAdapter(AudioAdapter):
                 yield frame
 
             except Exception as e:
-                logger.error(f"Failed to read audio file {file_path}: {e}")
+                raise RuntimeError(f"Failed to read audio file {file_path}") from e
+            finally:
+                self.audio_processor.cleanup_temp_files([prepared_file])
 
     def is_real_time(self) -> bool:
         return False

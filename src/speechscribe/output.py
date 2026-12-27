@@ -250,10 +250,26 @@ class OutputFormatter:
                     output_files.append(output_path)
 
                 else:
-                    logger.warning(f"Unknown output format: {format_type}")
+                    raise ValueError(f"Unknown output format: {format_type}")
 
             except Exception as e:
                 logger.error(f"Failed to write {format_type} format: {e}")
-                # Continue with other formats
+                raise
 
+        targets = sorted(
+            {lang for segment in segments for lang in segment.get("translations", {})}
+        )
+        for target in targets:
+            translated = [
+                {**segment, "text": segment["translations"][target], "translations": {}}
+                for segment in segments
+            ]
+            output_files.extend(
+                self.write_all_formats(
+                    translated,
+                    base_path.with_name(f"{base_path.name}.{target}"),
+                    formats,
+                    {**(metadata or {}), "language": target},
+                )
+            )
         return output_files

@@ -35,8 +35,9 @@ class TranscriptionManager:
         self.audio_processor = AudioProcessor(config)
         self.output_formatter = OutputFormatter(config)
         self.model = None
+        self._model_key = None
 
-    def _load_model(self, model_name: str, device: str):
+    def _load_model(self, model_name: str, device: str, local_files_only: bool = False):
         """Load the Whisper model.
 
         Args:
@@ -53,9 +54,13 @@ class TranscriptionManager:
 
             compute_type = "int8" if device == "cpu" else "float16"
             self.model = WhisperModel(
-                model_name, device=device, compute_type=compute_type
+                model_name,
+                device=device,
+                compute_type=compute_type,
+                local_files_only=local_files_only,
             )
 
+            self._model_key = (model_name, device)
             logger.info(f"Model loaded successfully: {model_name}")
 
         except ImportError as e:
@@ -84,7 +89,12 @@ class TranscriptionManager:
         Raises:
             TranscriptionError: If transcription fails
         """
+        prepared_audio = audio_path
         try:
+            if kwargs.get(
+                "asr_engine", self.config.get("asr_engine", "whisper")
+            ) != "whisper" or kwargs.get("diarize", self.config.get("diarize", False)):
+                return self._transcribe_speakers(audio_path, **kwargs)
             # Validate and prepare audio
             logger.info(f"Starting transcription of: {audio_path.name}")
 
@@ -97,11 +107,14 @@ class TranscriptionManager:
             no_convert = kwargs.get("no_convert", False)
 
             # Load model if not already loaded or if model changed
-            if (
-                self.model is None
-                or getattr(self.model, "model_size", None) != model_name
-            ):
-                self._load_model(model_name, device)
+            if self.model is None or self._model_key != (model_name, device):
+                self._load_model(
+                    model_name,
+                    device,
+                    kwargs.get(
+                        "local_files_only", self.config.get("local_files_only", False)
+                    ),
+                )
 
             # Prepare audio file
             if no_convert:
@@ -173,11 +186,72 @@ class TranscriptionManager:
                     f"Detected language: {info.language} (prob {info.language_probability:.2f})"
                 )
 
-            return segments, metadata
+            return self._translate_segments(segments, metadata, **kwargs)
 
         except Exception as e:
             logger.error(f"Transcription failed for {audio_path}: {e}")
             raise TranscriptionError(f"Failed to transcribe {audio_path}: {e}") from e
+        finally:
+            self.audio_processor.cleanup_temp_files([prepared_audio])
+
+    def _translate_segments(self, segments, metadata, **kwargs):
+        from .translation import MarianTranslator
+
+        targets = kwargs.get(
+            "translation_languages", self.config.get("translation_languages", [])
+        )
+        translator = MarianTranslator({**self.config.config, **kwargs})
+        source = "en" if metadata.get("task") == "translate" else metadata["language"]
+        for segment in segments:
+            if targets:
+                segment["translations"] = {
+                    target: translator.translate(segment["text"], source, target)
+                    for target in targets
+                }
+        return segments, metadata
+
+    def _transcribe_speakers(self, audio_path, **kwargs):
+        from .engines import create_asr_engine
+        from .ingestion import FileAdapter
+
+        options = {**self.config.config, **kwargs}
+        engine_name = options.get("asr_engine", "vibevoice_asr")
+        if options.get("diarize"):
+            engine_name = "vibevoice_asr"
+        if options.get("translate", self.config.get("transcription.translate", False)):
+            raise ValueError(
+                "VibeVoice ASR does not translate; use --target-language en with --language"
+            )
+        options["language"] = options.get("language") or self.config.get(
+            "transcription.language"
+        )
+        adapter = FileAdapter("transcription", options, [audio_path])
+        try:
+            if not adapter.connect():
+                raise ValueError("Invalid input audio")
+            frames = list(adapter.get_audio_stream())
+            segments = create_asr_engine(engine_name, options).transcribe(frames)
+            if options.get("diarize") and any(s.speaker_id is None for s in segments):
+                raise RuntimeError("ASR did not provide the requested speaker labels")
+            result = [
+                {
+                    "start": s.start_ms / 1000,
+                    "end": s.end_ms / 1000,
+                    "text": s.text,
+                    "speaker_id": s.speaker_id,
+                    "speaker_label": s.speaker_label,
+                }
+                for s in segments
+            ]
+            metadata = {
+                "engine": engine_name,
+                "language": options.get("language") or "unknown",
+                "segments_count": len(result),
+                "task": "transcribe",
+            }
+            return self._translate_segments(result, metadata, **kwargs)
+        finally:
+            adapter.disconnect()
 
     def process_single_file(
         self, audio_path: Path, output_dir: Optional[Path] = None, **kwargs
@@ -290,6 +364,9 @@ class TranscriptionManager:
 
     def cleanup(self):
         """Clean up resources."""
+        self.audio_processor.cleanup_temp_files(
+            list(self.audio_processor._temporary_files)
+        )
         if self.model:
             del self.model
             self.model = None

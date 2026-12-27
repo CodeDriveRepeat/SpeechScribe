@@ -3,8 +3,10 @@ Audio processing utilities for VMTranscriber.
 """
 
 import contextlib
+import json
 import logging
 import subprocess
+import tempfile
 import wave
 from pathlib import Path
 from typing import Optional, Tuple
@@ -38,6 +40,7 @@ class AudioProcessor:
             config: Configuration object
         """
         self.config = config
+        self._temporary_files = set()
         self.ffmpeg_available = self._check_ffmpeg()
 
         if not self.ffmpeg_available:
@@ -114,7 +117,6 @@ class AudioProcessor:
             ]
 
             result = subprocess.run(cmd, capture_output=True, text=True, check=True)
-            import json
 
             info = json.loads(result.stdout)
 
@@ -159,11 +161,15 @@ class AudioProcessor:
                 "Please install FFmpeg or use --no-convert flag."
             )
 
+        if output_path is not None and output_path.resolve() == input_path.resolve():
+            raise ValueError("Conversion output must not overwrite the input")
         if output_path is None:
-            output_path = input_path.with_suffix(".wav")
+            with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as handle:
+                output_path = Path(handle.name)
+            self._temporary_files.add(output_path)
 
         # Get audio configuration
-        audio_config = self.config.get_audio_config()
+        audio_config = self.config.get("audio_quality", {})
         sample_rate = audio_config.get("sample_rate", 16000)
         channels = audio_config.get("channels", 1)
 
@@ -194,11 +200,13 @@ class AudioProcessor:
                 raise RuntimeError("Conversion completed but output file is invalid")
 
         except subprocess.CalledProcessError as e:
+            self.cleanup_temp_files([output_path])
             error_msg = f"FFmpeg conversion failed: {e}"
             if e.stderr:
                 error_msg += f"\nFFmpeg error: {e.stderr}"
             raise RuntimeError(error_msg)
         except Exception as e:
+            self.cleanup_temp_files([output_path])
             raise RuntimeError(f"Unexpected error during conversion: {e}")
 
     def prepare_audio(self, input_path: Path, force_convert: bool = False) -> Path:
@@ -218,8 +226,15 @@ class AudioProcessor:
 
         # Check if conversion is needed
         if input_path.suffix.lower() == ".wav" and not force_convert:
-            logger.info(f"Using existing WAV file: {input_path}")
-            return input_path
+            quality = self.config.get("audio_quality", {})
+            with wave.open(str(input_path), "rb") as audio:
+                if (
+                    audio.getframerate() == quality.get("sample_rate", 16000)
+                    and audio.getnchannels() == quality.get("channels", 1)
+                    and audio.getsampwidth() == 2
+                    and audio.getcomptype() == "NONE"
+                ):
+                    return input_path
 
         # Convert to WAV
         try:
@@ -240,11 +255,9 @@ class AudioProcessor:
         """
         for temp_file in temp_files:
             try:
-                if (
-                    temp_file.exists()
-                    and temp_file != temp_file.parent / temp_file.name
-                ):
-                    temp_file.unlink()
+                if temp_file in self._temporary_files:
+                    temp_file.unlink(missing_ok=True)
+                    self._temporary_files.discard(temp_file)
                     logger.debug(f"Cleaned up temporary file: {temp_file}")
             except Exception as e:
                 logger.warning(f"Failed to clean up temporary file {temp_file}: {e}")

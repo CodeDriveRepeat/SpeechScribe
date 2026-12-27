@@ -1,611 +1,171 @@
-# SpeechScribe - Modular Speech Intelligence Platform
+# SpeechScribe
 
-[![CI](https://github.com/tomblanchard312/SpeechScribe/workflows/CI/badge.svg)](https://github.com/tomblanchard312/SpeechScribe/actions)
-[![Python Version](https://img.shields.io/badge/python-3.8+-blue.svg)](https://www.python.org/downloads/)
-[![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
+An MIT-licensed Python toolkit for local transcription, speaker-aware transcripts,
+caption exports, text translation, and voice workflows.
 
-A powerful, production-grade speech processing platform supporting Azure cloud deployment, sovereign/offline environments, and local desktop usage. Built with a modular architecture that separates concerns for maximum flexibility and extensibility.
+**Development preview.** The local workflows below are implemented on this branch.
+See [review and validation](docs/REVIEW.md) for the original defects, test evidence,
+and remaining work. This is a CLI/package project; it does not include a desktop GUI.
 
-## Features
+## What is available
 
-- **Fully Offline**: No internet connection required after initial setup
-- **Multiple Audio Formats**: Supports `.m4a`, `.mp3`, `.wav`, `.mov`, `.mp4`, and many other formats
-- **Multiple Output Formats**: Generates plain text, SRT subtitles, and VTT captions
-- **Language Detection**: Automatically detects the language of speech
-- **Translation Support**: Optionally translate non-English speech to English
-- **Cross-Platform**: Works on Windows, macOS, and Linux
-- **GPU Acceleration**: Optional CUDA support for faster processing
-- **Smart Audio Processing**: Automatic conversion to optimal format for Whisper
-- **Voice Synthesis**: Text-to-speech with multiple engines (Coqui TTS, ElevenLabs, Azure)
-- **Voice Cloning**: Clone voices from audio samples with YourTTS
-- **Voice Conversion**: Convert one voice to another
-- **Voice Training**: Train custom voice models from audio samples
-- **Enhanced Naturalness**: Advanced voice quality improvements and naturalness features
+- File transcription with faster-whisper on CPU or CUDA, language detection, and
+  Whisper's translation of speech into English.
+- Batch processing of audio/video files supported by FFmpeg.
+- TXT, SRT, VTT, JSON, CSV and Markdown exports through `speechscribe`.
+- Native VibeVoice ASR speaker IDs and timestamps, exposed with `--diarize`.
+- Local Marian text translation for available language-pair models. Each target
+  gets separate caption/transcript exports; JSON preserves source translations.
+- Coqui TTS, reference-based YourTTS cloning, and FreeVC speaker conversion.
+- Reusable reference voice profiles. These **do not fine-tune model weights**.
+- A profile-based platform CLI with JSON, TXT, SRT and VTT file delivery.
 
-## Platform Architecture
+Models and runtimes must be downloaded before offline operation. Cloud voice
+engines require their own connectivity and credentials. Backend availability is
+not a guarantee of transcript accuracy, voice likeness, latency or studio quality.
 
-SpeechScribe v2.0 introduces a modular, four-layer architecture designed for production deployment:
+## Install
 
-### 1. Ingestion Layer
-
-Audio source adapters that normalize different input types:
-
-- **File Adapter**: Batch processing of local audio files
-- **Teams Adapter**: Real-time Microsoft Teams meeting capture (TODO)
-- **Zoom Adapter**: Real-time Zoom meeting capture (TODO)
-- **SIP/WebRTC Adapter**: Telecom and VoIP integration (TODO)
-- **Broadcast Adapter**: Live stream ingestion (TODO)
-
-### 2. Core Speech Pipeline
-
-Composable processing stages:
-
-- **Audio Normalization**: Standardizes audio to 16kHz mono PCM
-- **ASR**: Multiple engines (Whisper, VibeVoice, Azure Speech)
-- **Diarization**: Speaker identification and segmentation
-- **Translation**: Multi-language translation support
-- **Post-processing**: Punctuation, glossary, profanity filtering
-- **TTS**: Optional voice synthesis output
-
-### 3. Delivery Layer
-
-Output adapters for various destinations:
-
-- **File Output**: JSON, SRT, VTT, text artifacts
-- **Live Captions**: Real-time display integration
-- **Webhooks**: Event-driven delivery
-- **TTS Audio**: Synthesized speech output
-
-### 4. Control Plane
-
-Profile-based configuration and engine selection:
-
-- **Profiles**: Abstract requirements (latency, features, environment)
-- **Engine Registry**: Capability-based engine selection
-- **Recommendation Engine**: Automatic engine matching
-- **Environment Awareness**: Azure vs offline vs local modes
-- **Plan Validation**: Governance and policy enforcement for pipeline plans
-
-#### Plan Validation Report
-
-The Plan Validation Report provides governance capabilities to ensure pipeline plans comply with organizational policies:
-
-```python
-from speechscribe.core.control import PlanValidator, RecommendationEngine
-
-# Create a pipeline plan
-recommender = RecommendationEngine()
-plan = recommender.recommend_configuration("enterprise_meeting_live")
-
-# Validate against policies
-validator = PlanValidator()
-report = validator.validate_plan(plan)
-
-# Check validation outcome
-if report.is_valid:
-    print("Plan is acceptable")
-else:
-    print("Plan violates policy:")
-    for issue in report.issues:
-        print(f"  - {issue.reason.value}: {issue.message}")
-```
-
-**Validation Outcomes:**
-
-- `VALID`: Plan meets all policy requirements
-- `VALID_WITH_WARNINGS`: Plan is acceptable but has warnings
-- `INVALID`: Plan violates policy and cannot be executed
-
-**Policy Checks:**
-
-- Forbidden engines per environment (e.g., no cloud engines offline)
-- Required stage availability
-- Environment constraints
-- Resource limits
-- Stage dependencies
-- Latency compatibility
-
-## Use Cases
-
-### Azure Cloud
-
-- Live meeting transcription (Teams, Zoom, Discord)
-- Live captions and translation
-- Near real-time and real-time processing
-- Enterprise reliability requirements
-
-### Sovereign/Offline
-
-- File-based batch processing
-- No external dependencies
-- Air-gapped environments
-- Complete data sovereignty
-
-### Local Desktop
-
-- UI-driven transcription and analysis
-- Speaker diarization with manual reassignment
-- Translation views per segment
-- Subtitle and transcript export
-
-## Quick Start
-
-### Prerequisites
-
-- Python 3.8 or higher
-- FFmpeg (optional but recommended for audio conversion)
-
-### Installation
-
-1. **Clone the repository:**
-
-   ```bash
-   git clone https://github.com/tomblanchard312/SpeechScribe.git
-   cd SpeechScribe
-   ```
-
-2. **Install in development mode:**
-
-   ```bash
-   pip install -e .
-   ```
-
-   Or install dependencies manually:
-
-   ```bash
-   pip install -r requirements.txt
-   ```
-
-3. **Install FFmpeg (recommended):**
-   - **Windows**: Download from [ffmpeg.org](https://ffmpeg.org/download.html) or use Chocolatey: `choco install ffmpeg`
-   - **macOS**: `brew install ffmpeg`
-   - **Linux**: `sudo apt install ffmpeg` (Ubuntu/Debian) or `sudo yum install ffmpeg` (CentOS/RHEL)
-
-## Usage
-
-### Command Line Interface
-
-SpeechScribe provides a powerful CLI with multiple commands:
+Use Python **3.10+** and FFmpeg/FFprobe on your PATH. Some Coqui models also require
+`espeak-ng`. Install the native tools using your operating system's package manager.
 
 ```bash
-# Transcribe a single file
-speechscribe transcribe audio_file.mp3
-
-# Process multiple files in batch
-speechscribe batch /path/to/audio/directory
-
-# Show file information
-speechscribe info audio_file.mp3
-
-# View configuration
-speechscribe config
-
-# Reset configuration to defaults
-speechscribe reset-config
-
-# Voice synthesis and manipulation
-speechscribe speak "Hello world" --output hello.wav
-speechscribe clone-voice source.mp3 "New text to speak" --output cloned.wav
-speechscribe convert-voice source.mp3 target.mp3 --output converted.wav
-speechscribe voices --engine coqui_tts
-speechscribe voice-engines
-
-# Voice training and management
-speechscribe train-voice /path/to/audio/folder --output voice_name --quality high
-speechscribe train-voice-enhanced /path/to/audio/folder voice_name --quality ultra
-speechscribe trained-voices
-speechscribe models
-
-# Enhanced and expressive voice synthesis
-speechscribe enhanced-speak "Enhanced natural speech" --output enhanced.wav --quality high --emotion Happy
-speechscribe expressive-speak "Truly expressive and natural speech!" --output expressive.wav --emotion Surprised --emphasis strong
-
-# Speed control options
-speechscribe speak "Hello world" --output hello.wav --no-fix-speed
-speechscribe clone-voice source.mp3 "New text" --output cloned.wav --no-fix-speed
+git clone https://github.com/CodeDriveRepeat/SpeechScribe.git
+cd SpeechScribe
+python -m venv .venv
 ```
 
-### Basic Transcription
+Activate the environment:
+
+- Linux/macOS: `source .venv/bin/activate`
+- Windows PowerShell: `.venv\Scripts\Activate.ps1`
+
+Then install the core transcription tools:
 
 ```bash
-# Simple transcription
-speechscribe transcribe audio_file.mp3
-
-# With custom options
-speechscribe transcribe audio_file.mp3 --model large-v3 --device cuda --translate
+pip install -e .
 ```
 
-This will create multiple output files based on your configuration:
-
-- `audio_file_transcript.txt` - Plain text transcript
-- `audio_file_transcript.srt` - SRT subtitle file
-- `audio_file_transcript.vtt` - VTT caption file
-- `audio_file_transcript.json` - Structured data with metadata
-- `audio_file_transcript.csv` - Spreadsheet format
-- `audio_file_transcript.md` - Markdown with timestamps
-
-### Advanced Options
+Add only the backends you need:
 
 ```bash
-# Use a larger model for better accuracy
-speechscribe transcribe audio_file.mp3 --model large-v3
+# Marian translation and VibeVoice ASR
+pip install -e ".[local]"
 
-# Use GPU acceleration (if available)
-speechscribe transcribe audio_file.mp3 --device cuda
-
-# Translate non-English speech to English
-speechscribe transcribe audio_file.mp3 --translate
-
-# Force a specific language
-speechscribe transcribe audio_file.mp3 --language es
-
-# Skip audio conversion (use original file format)
-speechscribe transcribe audio_file.mp3 --no-convert
-
-# Custom output formats
-speechscribe transcribe audio_file.mp3 --formats txt json csv
-
-# Custom output directory
-speechscribe transcribe audio_file.mp3 --output-dir /path/to/output
+# Coqui synthesis, YourTTS cloning and FreeVC conversion
+pip install -e ".[voice]"
 ```
 
-### Batch Processing
+The voice extra uses maintained `coqui-tts`, which provides the `TTS` import.
+Do not install the old `TTS` distribution in the same environment. Install the
+appropriate PyTorch/torchaudio runtime for your hardware before adding heavy extras.
+VibeVoice ASR uses `microsoft/VibeVoice-ASR-HF` and needs a compatible Transformers
+release and sufficient memory. GPU performance and platform compatibility must be
+qualified separately. Model licenses are separate from this project's MIT license.
+
+## Transcribe and export
 
 ```bash
-# Process all audio files in a directory
-speechscribe batch /path/to/audio/directory
+speechscribe transcribe recording.mp3
+speechscribe transcribe recording.mp4 --model small --device cpu
+speechscribe transcribe recording.mp3 --formats txt --formats srt --formats json
+speechscribe batch ./recordings --recursive --output-dir ./transcripts
 
-# Process with custom options
-speechscribe batch /path/to/audio/directory --model medium --recursive
+# Whisper speech translation into English
+speechscribe transcribe recording.mp3 --translate
 
-# Custom file patterns
-speechscribe batch /path/to/audio/directory --pattern "*.mp3,*.m4a"
+# Text translation into French; uses a supported Marian language-pair model
+speechscribe transcribe recording.mp3 --target-language fr --formats srt --formats json
 
-# Output to specific directory
-speechscribe batch /path/to/audio/directory --output-dir /path/to/output
+# Speaker-aware VibeVoice transcription and optional translation
+speechscribe transcribe meeting.wav --diarize --language en --target-language fr --formats json --formats srt
+speechscribe batch ./meetings --diarize --language en --formats json
+
+# Cache-only mode, after an online run has prepared the selected models
+speechscribe transcribe recording.mp3 --local-files-only
 ```
 
-### Voice Training
+For VibeVoice translation, supply `--language` because its parsed output does not
+provide a per-segment source language. `--translate` is Whisper-specific; use
+`--target-language en` for VibeVoice instead. `--diarize` selects VibeVoice rather
+than inventing speaker labels for Whisper. Speaker IDs do not identify real people.
+
+Marian only supports published language pairs. Unknown codes, unavailable models,
+and segments exceeding the model's length limit fail explicitly. First online use
+prepares safetensors weights in the Hugging Face cache for later cache-only use.
+No pickle fallback is enabled. Set `HF_HOME` before starting if you need to relocate
+that cache. Translation models can require hundreds of megabytes per pair.
+
+Translated exports use a language suffix, for example `recording_transcript.fr.srt`.
+Repeat `--target-language` for multiple targets. `--formats` must also be repeated.
+JSON retains speaker IDs and translation maps. Legacy text/subtitle exports do not
+add speaker names to the displayed text.
+
+## Voice workflows
 
 ```bash
-# Train a voice model from a folder of audio files
-speechscribe train-voice /path/to/audio/folder --output voice_name --quality high
+speechscribe speak "The meeting starts at nine." --output speech.wav
+speechscribe clone-voice reference.wav "A new sentence." --output cloned.wav
+speechscribe convert-voice source.wav reference.wav --engine freevc --output converted.wav
 
-# Train with ULTRA quality for maximum realism
-speechscribe train-voice /path/to/audio/folder --output voice_name --quality ultra
-
-# Train with custom duration filters
-speechscribe train-voice /path/to/audio/folder --output voice_name --min-duration 5.0 --max-duration 300.0
-
-# Process subdirectories recursively
-speechscribe train-voice /path/to/audio/folder --output voice_name --recursive
-
-# Custom file patterns
-speechscribe train-voice /path/to/audio/folder --output voice_name --pattern "*.mp3,*.wav,*.m4a"
-
-# List trained voices
-speechscribe trained-voices
-
-# Use trained voice for speech
-speechscribe speak "Hello world!" --output hello.wav --voice voice_name
-
-# Analyze audio quality before training
-speechscribe analyze-audio /path/to/audio/folder --min-score 0.6
+# Prepare reusable reference audio, not a fine-tuned neural model
+speechscribe prepare-voice ./samples --output voice_models/my_voice --quality high
+speechscribe speak "A new sentence." --voice my_voice --output reused.wav
 ```
 
-**Voice Training Benefits:**
+Use recordings you have permission to use. Cloning never falls back to an unrelated
+speaker if its backend fails. FreeVC requires WAV output and preserves existing
+output if inference fails. The legacy `so_vits_svc` and `rvc` options are retained
+but report unavailable; neither is implemented. The `train-voice`,
+`train-voice-enhanced` and `trained-voices` names remain for compatibility with
+reference-profile workflows. Emotion/prosody flags are backend-dependent and are
+not a guarantee of emotional expression or naturalness.
 
-- **Reusable Models**: Train once, use many times
-- **Quality Control**: Filter audio files by duration and format
-- **Batch Processing**: Process multiple audio files automatically
-- **Persistent Storage**: Voice models are saved for future use
-- **Easy Integration**: Use trained voices with the `speak` command
-
-**Quality Levels:**
-
-- **Low**: Basic voice synthesis (16kHz, 16-bit)
-- **Medium**: Enhanced voice synthesis (32kHz, 16-bit)
-- **High**: Professional voice synthesis (44.1kHz, 24-bit) ⭐ **Recommended**
-- **Ultra**: Maximum realism (48kHz, 24-bit, studio processing) **Best Quality**
-
-**Duration Filtering:**
-
-- **Default Range**: 5.0s - 300.0s (5 seconds to 5 minutes)
-- **Customizable**: Use `--min-duration` and `--max-duration` options
-- **Quality Control**: Longer audio files (10s+) provide better training results
-
-**Audio Quality Analysis:**
-Use the `analyze-audio` command to assess your audio files before training:
-
-- **Quality Scoring**: 0.0 to 1.0 scale based on sample rate, bit depth, duration, and codec
-- **File Filtering**: Set minimum quality thresholds to focus on the best files
-- **Training Recommendations**: Get suggestions for optimal quality settings
-- **Detailed Reports**: See individual file scores and improvement suggestions
-
-### Enhanced Voice Synthesis
-
-For maximum naturalness and inflection, use the `enhanced-speak` command:
-
-```bash
-# Basic enhanced synthesis
-speechscribe enhanced-speak "Hello world!" --output enhanced.wav --quality high
-
-# With emotion and emphasis
-speechscribe enhanced-speak "This is amazing!" --output excited.wav --quality high --emotion Happy --emphasis strong
-
-# Custom speed and pitch
-speechscribe enhanced-speak "Slow and deep voice" --output deep.wav --quality high --emotion Sad --speed 0.8 --pitch -2
-```
-
-**Enhanced Features:**
-
-- **Advanced Text Preprocessing**: Natural prosody, emotional expression, breathing patterns
-- **Quality Control**: Low, medium, and high quality settings with different feature levels
-- **Emotional Expression**: Happy, Sad, Angry, Fearful, Disgusted, Surprised, Neutral
-- **Prosody Enhancement**: Natural pauses, emphasis control, pitch variation
-- **Advanced Models**: VITS, FastPitch with HiFiGAN vocoder for maximum naturalness
-
-### Expressive Speech Synthesis
-
-For truly natural, emotionally expressive speech that sounds completely human, use the `expressive-speak` command:
-
-```bash
-# Create expressive happy speech
-speechscribe expressive-speak "This is absolutely incredible! I can't believe how natural this sounds!" --output happy.wav --emotion Happy --emphasis strong --speed 1.1 --pitch 2
-
-# Create contemplative, serious speech
-speechscribe expressive-speak "This is a moment for deep reflection and thoughtful consideration." --output serious.wav --emotion Sad --emphasis weak --speed 0.8 --pitch -1
-
-# Create surprised, excited speech
-speechscribe expressive-speak "Wow! This is amazing! The voice synthesis is incredible!" --output surprised.wav --emotion Surprised --emphasis strong --speed 1.2 --pitch 3
-```
-
-**Expressive Speech Features:**
-
-- **Maximum Naturalness**: Uses advanced SSML markup and natural speech patterns
-- **Emotional Intelligence**: Automatically detects and enhances emotional content
-- **Natural Prosody**: Breathing patterns, natural pauses, and rhythm variation
-- **Advanced Models**: FastPitch with HiFiGAN vocoder for perfect inflection
-- **Quality Settings**: High-quality parameters for studio-grade output
-- **Voice Compatibility**: Works with both default voices and trained voice models
-
-**Emotion Options:**
-
-**For `speak`, `clone-voice`, and `enhanced-speak` commands:**
-
-- **Happy**: Bright, cheerful, upbeat with rising pitch and faster rate
-- **Sad**: Melancholy, soft, gentle with lower pitch and slower rate
-- **Angry**: Forceful, intense, strong with high pitch and fast rate
-- **Fearful**: Whisper, nervous, trembling with soft volume and slow rate
-- **Disgusted**: Sarcastic, dry, flat with lower pitch and slow rate
-- **Surprised**: Excited, amazed, wonder with very high pitch and fast rate
-
-**For `expressive-speak` command (includes all above +):**
-
-- **Neutral**: Balanced, natural, conversational with normal parameters
-
-## Platform CLI (v2.0)
-
-SpeechScribe v2.0 introduces a new platform CLI with profile-based processing:
-
-### List Available Profiles
+## Platform API and CLI
 
 ```bash
 speechscribe-platform list-profiles
+speechscribe-platform recommend local_analyst_workbench
+speechscribe-platform process local_analyst_workbench file --file-path meeting.wav --output-dir ./analysis --language en --target-language fr
 ```
 
-### Process with Profile
-
-```bash
-# File-based processing with offline profile
-speechscribe-platform process sovereign_offline_archive file --file-path audio.mp3 --output-dir ./output
-
-# Live meeting processing (when implemented)
-speechscribe-platform process enterprise_meeting_live teams --meeting-url https://teams.example.com/meeting --live-captions ws://display.example.com
-
-# Local desktop analysis
-speechscribe-platform process local_analyst_workbench file --file-path meeting.mp4 --output-dir ./analysis --tts
-```
-
-### Show Recommendations
-
-```bash
-# See what engine and config will be used for a profile
-speechscribe-platform recommend enterprise_meeting_live
-```
-
-### List Available Engines
-
-```bash
-speechscribe-platform list-engines
-```
-
-### Legacy CLI (v1.x)
-
-The original CLI remains available for backward compatibility:
-
-```bash
-speechscribe transcribe audio.mp3 --model large-v3
-```
-
-## Configuration
-
-SpeechScribe uses a YAML configuration file for persistent settings. The configuration file is automatically created on first run.
-
-### Configuration Commands
-
-```bash
-# View current configuration
-speechscribe config
-
-# Reset to default configuration
-speechscribe reset-config
-```
-
-### Configuration Options
-
-The configuration file includes settings for:
-
-- **Model Selection**: Whisper model size (tiny, base, small, medium, large-v3)
-- **Device**: CPU or CUDA for inference
-- **Output Formats**: Which formats to generate (txt, srt, vtt, json, csv, md)
-- **Translation**: Whether to translate non-English speech
-- **Voice Synthesis**: Engine preferences and quality settings
-
-## Examples
-
-### Basic Usage
+The local/offline analysis profiles require native diarization and select VibeVoice.
+The original `speechscribe transcribe` command remains the smaller Whisper path.
+Platform delivery failures raise an error; ingestion/ASR failures do not produce a
+successful empty job. Legitimately silent audio may produce an empty transcript.
 
 ```python
-from speechscribe import transcribe_audio, batch_transcribe, Config
+from speechscribe import transcribe_audio, batch_transcribe
 
-# Single file transcription
-segments, metadata = transcribe_audio(
-    "audio_file.mp3",
-    model="small",
-    device="cpu"
-)
-
-# Batch processing
-results = batch_transcribe(
-    ["file1.mp3", "file2.wav"],
-    model="medium",
-    device="cuda"
-)
-
-# Configuration management
-config = Config()
-config.set('model', 'large-v3')
-config.set('device', 'cuda')
+segments, metadata = transcribe_audio("recording.wav", model="small", device="cpu")
+results = batch_transcribe(["first.wav", "second.wav"], model="small")
 ```
 
-See the `examples/` directory for more detailed usage examples.
+## Remaining work
+
+Teams/Zoom capture, live-caption transport, SIP/WebRTC/broadcast ingestion, Azure
+ASR, summarization, a desktop GUI, and model-weight fine-tuning are unfinished.
+The registry includes planned Azure capabilities; listing them does not make an
+Azure ASR adapter executable. Plan validation is a separate API and is not yet an
+enforced policy gate in the orchestrator. Do not treat the platform as a validated
+enterprise governance or air-gap solution.
+
+Publishing queues, thumbnails, cloud-folder watching and social-platform uploads
+are outside this project's scope. See [scope](docs/SCOPE.md).
 
 ## Development
 
-### Project Structure
-
-```
-SpeechScribe/
-├── src/speechscribe/
-│   ├── __init__.py          # Package initialization
-│   ├── cli.py              # Command line interface
-│   ├── core.py             # Core transcription logic
-│   ├── audio.py            # Audio processing utilities
-│   ├── output.py           # Output format handlers
-│   ├── voice_synthesis.py  # TTS and voice cloning
-│   └── config.py           # Configuration management
-├── examples/                # Usage examples
-├── requirements.txt         # Python dependencies
-├── setup.py                # Package configuration
-└── README.md               # This file
+```bash
+pip install -e ".[dev]"
+pytest tests/
 ```
 
-### Dependencies
+The regular suite uses test doubles for heavy models and real FFmpeg checks where
+available. It does not download models or require cloud credentials. See the
+[review](docs/REVIEW.md) for separately recorded real CPU smoke tests.
 
-**Core Dependencies:**
+## License and acknowledgments
 
-- `faster-whisper>=0.10.0` - Fast Whisper implementation
-- `torch>=2.0.0` - PyTorch for ML operations
-- `torchaudio>=2.0.0` - Audio processing with PyTorch
-- `click>=8.0.0` - Command line interface framework
-
-**Voice Synthesis Dependencies:**
-
-- `TTS>=0.22.0` - Coqui TTS engine
-- `elevenlabs>=0.2.26` - ElevenLabs API integration
-- `azure-cognitiveservices-speech>=1.31.0` - Azure Speech Services
-
-**Audio Processing Dependencies:**
-
-- `librosa>=0.10.0` - Audio analysis and processing
-- `soundfile>=0.12.0` - Audio file I/O
-
-### Development Setup
-
-1. **Clone and install in development mode:**
-
-   ```bash
-   git clone https://github.com/tomblanchard312/SpeechScribe.git
-   cd SpeechScribe
-   pip install -e .
-   ```
-
-2. **Install development dependencies:**
-
-   ```bash
-   pip install -e ".[dev]"
-   ```
-
-3. **Run tests:**
-
-   ```bash
-   pytest
-   ```
-
-4. **Code formatting:**
-   ```bash
-   black src/
-   flake8 src/
-   mypy src/
-   ```
-
-## License
-
-This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
-
-## Contributing
-
-Contributions are welcome! Please feel free to submit a Pull Request. For major changes, please open an issue first to discuss what you would like to change.
-
-### Contributing Guidelines
-
-1. Fork the repository
-2. Create a feature branch (`git checkout -b feature/amazing-feature`)
-3. Commit your changes (`git commit -m 'Add some amazing feature'`)
-4. Push to the branch (`git push origin feature/amazing-feature`)
-5. Open a Pull Request
-
-## Troubleshooting
-
-### Common Issues
-
-**Audio Conversion Errors:**
-
-- Ensure FFmpeg is installed and accessible in your PATH
-- Check that audio files are not corrupted
-- Verify supported audio formats
-
-**GPU Acceleration Issues:**
-
-- Ensure CUDA is properly installed
-- Check PyTorch CUDA compatibility
-- Verify GPU memory availability
-
-**Voice Training Problems:**
-
-- Use high-quality audio files (44.1kHz, 16-bit or higher)
-- Ensure audio files are 5-300 seconds in duration
-- Check available disk space for model storage
-
-### Getting Help
-
-If you encounter issues:
-
-1. Check the logs in `speechscribe.log`
-2. Review the configuration with `speechscribe config`
-3. Try running with verbose logging: `speechscribe --verbose transcribe file.mp3`
-4. Open an issue on GitHub with detailed error information
-
-## Acknowledgments
-
-- **OpenAI Whisper**: For the excellent speech recognition technology
-- **Coqui TTS**: For the open-source text-to-speech engine
-- **YourTTS**: For voice cloning capabilities
-- **FFmpeg**: For audio format conversion support
-
----
-
-**SpeechScribe** - Making speech processing accessible, powerful, and offline-capable.
-
-[View this repository on GitDiagram](https://gitdiagram.com/CodeDriveRepeat/SpeechScribe)
+[MIT License](LICENSE). Built on OpenAI Whisper/faster-whisper, Microsoft VibeVoice,
+Coqui TTS/YourTTS/FreeVC, Hugging Face Transformers/Marian, and FFmpeg. Their licenses
+and model terms apply independently.

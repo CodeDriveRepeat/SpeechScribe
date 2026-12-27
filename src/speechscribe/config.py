@@ -2,6 +2,7 @@
 Configuration management for VMTranscriber.
 """
 
+import copy
 import logging
 import os
 from pathlib import Path
@@ -79,7 +80,7 @@ class Config:
         self, default: Dict[str, Any], user: Dict[str, Any]
     ) -> Dict[str, Any]:
         """Recursively merge user configuration with defaults."""
-        result = default.copy()
+        result = copy.deepcopy(default)
 
         for key, value in user.items():
             if (
@@ -139,7 +140,7 @@ class Config:
 
     def reset_to_defaults(self):
         """Reset configuration to default values."""
-        self.config = self.DEFAULT_CONFIG.copy()
+        self.config = copy.deepcopy(self.DEFAULT_CONFIG)
         self._save_config(self.config)
         logger.info("Configuration reset to defaults")
 
