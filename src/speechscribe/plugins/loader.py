@@ -2,8 +2,8 @@ import importlib
 import importlib.util
 import json
 import logging
-import threading
 import sys
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
