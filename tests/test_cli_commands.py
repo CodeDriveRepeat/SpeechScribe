@@ -360,3 +360,32 @@ def test_engine_info_supports_actual_cli_schema(console, monkeypatch):
     )
     synth.get_engine_info.return_value = subject.get_engine_info()
     assert "FREEVC" in run("voice-engines")
+
+
+@pytest.mark.parametrize("command", ["transcribe", "batch"])
+def test_vulkan_cli_forwards_local_runtime_configuration(console, tmp_path, command):
+    run, _, manager, _, config, source = console
+    model = tmp_path / "ggml model.bin"
+    model.touch()
+    manager.batch_transcribe.return_value = {source: [Path("out.txt")]}
+    run(
+        command,
+        source,
+        "--device",
+        "vulkan",
+        "--asr-engine",
+        "whisper_cpp",
+        "--whisper-cpp-model",
+        model,
+        "--whisper-cpp-binary",
+        "my-whisper-cli",
+    )
+    assert config.get("device") == "vulkan"
+    assert config.get("whisper_cpp_model") == str(model)
+    assert config.get("whisper_cpp_binary") == "my-whisper-cli"
+    method = (
+        manager.process_single_file
+        if command == "transcribe"
+        else manager.batch_transcribe
+    )
+    assert method.call_args.kwargs["asr_engine"] == "whisper_cpp"

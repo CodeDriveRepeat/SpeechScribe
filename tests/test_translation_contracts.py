@@ -98,3 +98,12 @@ def test_missing_translation_runtime_is_actionable(monkeypatch):
     monkeypatch.setitem(sys.modules, "transformers", None)
     with pytest.raises(RuntimeError, match="local extra"):
         MarianTranslator({}).translate("Hello", "en", "fr")
+
+
+def test_vulkan_asr_keeps_marian_on_cpu(backend):
+    model, _, _, _, _ = backend
+    assert (
+        MarianTranslator({"device": "vulkan"}).translate("Hello", "en", "fr")
+        == "Bonjour"
+    )
+    model.to.assert_called_once_with("cpu")

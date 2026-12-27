@@ -115,15 +115,20 @@ def platform_cli(ctx, verbose, quiet):
 )
 @click.option("--meeting-url", type=str, help="Meeting URL (for teams/zoom sources)")
 @click.option(
-    "--asr-engine", type=click.Choice(["whisper", "vibevoice_asr", "azure_speech"])
+    "--asr-engine",
+    type=click.Choice(["whisper", "whisper_cpp", "vibevoice_asr", "azure_speech"]),
 )
+@click.option(
+    "--whisper-cpp-model", type=click.Path(exists=True, dir_okay=False, path_type=Path)
+)
+@click.option("--whisper-cpp-binary", help="Path or command name for whisper-cli")
 @click.option("--language", help="Source language for translation (e.g. en)")
 @click.option(
     "--target-language",
     multiple=True,
     help="Translation target; repeat for multiple languages",
 )
-@click.option("--device", type=click.Choice(["auto", "cpu", "cuda", "mps"]))
+@click.option("--device", type=click.Choice(["auto", "cpu", "cuda", "mps", "vulkan"]))
 @click.option("--local-files-only", is_flag=True, help="Use cached models only")
 @click.option("--environment", type=click.Choice(["local", "offline", "azure"]))
 @click.option("--summarize", is_flag=True, help="Write an extractive summary")
@@ -157,6 +162,8 @@ def process(
     file_path,
     meeting_url,
     asr_engine,
+    whisper_cpp_model,
+    whisper_cpp_binary,
     language,
     target_language,
     device,
@@ -185,6 +192,10 @@ def process(
     ):
         if value is not None:
             options[key] = value
+    if whisper_cpp_model:
+        options["whisper_cpp_model"] = str(whisper_cpp_model.resolve())
+    if whisper_cpp_binary:
+        options["whisper_cpp_binary"] = whisper_cpp_binary
     if target_language:
         options["translation_languages"] = list(target_language)
     if local_files_only:

@@ -58,6 +58,8 @@ class MarianTranslator:
                     except FileExistsError:
                         pass
             device = self.config.get("device", "cpu")
+            if device == "vulkan":
+                device = "cpu"  # Vulkan applies to whisper.cpp; Marian uses PyTorch.
             if device == "auto":
                 import torch
 

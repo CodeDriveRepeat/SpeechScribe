@@ -122,3 +122,19 @@ def test_chat_empty_response_failure_and_stream_support(client, monkeypatch):
     assert "event: error" in response.text and "No response produced" in response.text
     assert client.get("/").json()["version"] == "1.0.0"
     assert client.get("/favicon.ico").status_code == 204
+
+
+def test_web_vulkan_settings_cannot_select_an_executable(client):
+    response = client.put(
+        "/plugins/whisper/settings",
+        json={
+            "settings": {"device": "vulkan", "whisper_cpp_model": "/models/ggml.bin"}
+        },
+    )
+    assert response.status_code == 200
+    assert response.json()["settings"]["device"] == "vulkan"
+    response = client.put(
+        "/plugins/whisper/settings",
+        json={"settings": {"whisper_cpp_binary": "/untrusted/executable"}},
+    )
+    assert response.status_code == 400
