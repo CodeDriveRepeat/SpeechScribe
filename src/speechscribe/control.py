@@ -1,7 +1,7 @@
 """Control plane: profiles, ASR registry, and recommendation logic."""
 
 import os
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import Enum
 from typing import Any, Dict, List, Optional, Set
 
@@ -122,6 +122,8 @@ class EngineRegistry:
                 Environment.LOCAL,
             },
         )
+
+        self.engines["whisper_cpp"] = replace(self.engines["whisper"])
 
         self.engines["vibevoice_asr"] = EngineCapability(
             streaming_support=False,

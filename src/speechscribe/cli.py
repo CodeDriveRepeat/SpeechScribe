@@ -64,7 +64,7 @@ def cli(ctx, verbose, quiet):
 @click.option(
     "--device",
     "-d",
-    type=click.Choice(["cpu", "cuda"]),
+    type=click.Choice(["cpu", "cuda", "vulkan"]),
     help="Inference device (default: from config)",
 )
 @click.option(
@@ -85,7 +85,15 @@ def cli(ctx, verbose, quiet):
     multiple=True,
     help="Output formats (default: from config)",
 )
-@click.option("--asr-engine", type=click.Choice(["whisper", "vibevoice_asr"]))
+@click.option(
+    "--asr-engine", type=click.Choice(["whisper", "whisper_cpp", "vibevoice_asr"])
+)
+@click.option(
+    "--whisper-cpp-model",
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    help="Local GGML model for whisper.cpp/Vulkan",
+)
+@click.option("--whisper-cpp-binary", help="Path or command name for whisper-cli")
 @click.option("--diarize", is_flag=True, help="Use VibeVoice native speaker labels")
 @click.option(
     "--target-language",
@@ -110,6 +118,8 @@ def transcribe(
     output_dir,
     formats,
     asr_engine,
+    whisper_cpp_model,
+    whisper_cpp_binary,
     diarize,
     target_language,
     local_files_only,
@@ -130,6 +140,11 @@ def transcribe(
             config.set("transcription.language", language)
         if formats:
             config.set("output_formats", list(formats))
+
+        if whisper_cpp_model:
+            config.set("whisper_cpp_model", str(whisper_cpp_model.resolve()))
+        if whisper_cpp_binary:
+            config.set("whisper_cpp_binary", whisper_cpp_binary)
 
         # Create transcription manager
         manager = TranscriptionManager(config)
@@ -189,7 +204,10 @@ def transcribe(
     help="Whisper model size",
 )
 @click.option(
-    "--device", "-d", type=click.Choice(["cpu", "cuda"]), help="Inference device"
+    "--device",
+    "-d",
+    type=click.Choice(["cpu", "cuda", "vulkan"]),
+    help="Inference device",
 )
 @click.option(
     "--translate", "-t", is_flag=True, help="Translate non-English speech to English"
@@ -212,7 +230,15 @@ def transcribe(
     default="*.mp3,*.m4a,*.wav,*.flac,*.mov,*.mp4",
     help="File pattern to match (comma-separated)",
 )
-@click.option("--asr-engine", type=click.Choice(["whisper", "vibevoice_asr"]))
+@click.option(
+    "--asr-engine", type=click.Choice(["whisper", "whisper_cpp", "vibevoice_asr"])
+)
+@click.option(
+    "--whisper-cpp-model",
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    help="Local GGML model for whisper.cpp/Vulkan",
+)
+@click.option("--whisper-cpp-binary", help="Path or command name for whisper-cli")
 @click.option("--diarize", is_flag=True, help="Use VibeVoice native speaker labels")
 @click.option(
     "--target-language",
@@ -236,6 +262,8 @@ def batch(
     recursive,
     pattern,
     asr_engine,
+    whisper_cpp_model,
+    whisper_cpp_binary,
     diarize,
     target_language,
     local_files_only,
@@ -264,6 +292,11 @@ def batch(
             sys.exit(1)
 
         click.echo(f"🎵 Found {len(audio_files)} audio files to process")
+
+        if whisper_cpp_model:
+            config.set("whisper_cpp_model", str(whisper_cpp_model.resolve()))
+        if whisper_cpp_binary:
+            config.set("whisper_cpp_binary", whisper_cpp_binary)
 
         # Create transcription manager
         manager = TranscriptionManager(config)

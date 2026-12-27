@@ -91,9 +91,12 @@ class TranscriptionManager:
         """
         prepared_audio = audio_path
         try:
-            if kwargs.get(
-                "asr_engine", self.config.get("asr_engine", "whisper")
-            ) != "whisper" or kwargs.get("diarize", self.config.get("diarize", False)):
+            if (
+                kwargs.get("asr_engine", self.config.get("asr_engine", "whisper"))
+                != "whisper"
+                or kwargs.get("diarize", self.config.get("diarize", False))
+                or kwargs.get("device", self.config.get("device")) == "vulkan"
+            ):
                 return self._transcribe_speakers(audio_path, **kwargs)
             # Validate and prepare audio
             logger.info(f"Starting transcription of: {audio_path.name}")
@@ -222,10 +225,18 @@ class TranscriptionManager:
         from .ingestion import FileAdapter
 
         options = {**self.config.config, **kwargs}
-        engine_name = options.get("asr_engine", "vibevoice_asr")
+        engine_name = options.get(
+            "asr_engine",
+            "whisper_cpp" if options.get("device") == "vulkan" else "vibevoice_asr",
+        )
         if options.get("diarize"):
             engine_name = "vibevoice_asr"
-        if options.get("translate", self.config.get("transcription.translate", False)):
+        elif options.get("device") == "vulkan" and engine_name == "whisper":
+            engine_name = "whisper_cpp"
+        options["translate"] = options.get(
+            "translate", self.config.get("transcription.translate", False)
+        )
+        if options["translate"] and engine_name != "whisper_cpp":
             raise ValueError(
                 "VibeVoice ASR does not translate; use --target-language en with --language"
             )
@@ -252,9 +263,15 @@ class TranscriptionManager:
             ]
             metadata = {
                 "engine": engine_name,
-                "language": options.get("language") or "unknown",
+                "language": (
+                    segments[0].language
+                    if engine_name == "whisper_cpp" and segments
+                    else options.get("language")
+                )
+                or "unknown",
+                "device": options.get("device", "cpu"),
                 "segments_count": len(result),
-                "task": "transcribe",
+                "task": "translate" if options["translate"] else "transcribe",
             }
             return self._translate_segments(result, metadata, **kwargs)
         finally:

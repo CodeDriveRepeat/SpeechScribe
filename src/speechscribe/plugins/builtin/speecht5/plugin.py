@@ -19,13 +19,13 @@ class SpeechT5Plugin:
         """Lazy load the SpeechT5 model and vocoder."""
         if self._model is None:
             try:
+                import torch
+                from datasets import load_dataset
                 from transformers import (
-                    SpeechT5Processor,
                     SpeechT5ForTextToSpeech,
                     SpeechT5HifiGan,
+                    SpeechT5Processor,
                 )
-                from datasets import load_dataset
-                import torch
 
                 self._processor = SpeechT5Processor.from_pretrained(self.model_name)
                 self._model = SpeechT5ForTextToSpeech.from_pretrained(self.model_name)
@@ -55,8 +55,8 @@ class SpeechT5Plugin:
     ) -> Path:
         """Convert text to speech and save to file."""
         self._load_model()
-        import torch
         import soundfile as sf
+        import torch
 
         inputs = self._processor(text=text, return_tensors="pt")
         speaker_emb = (
@@ -89,8 +89,8 @@ class SpeechT5Plugin:
 
         if voice_id is not None:
             try:
-                from datasets import load_dataset
                 import torch
+                from datasets import load_dataset
 
                 embeddings_dataset = load_dataset(
                     "Matthijs/cmu-arctic-xvectors", split="validation"

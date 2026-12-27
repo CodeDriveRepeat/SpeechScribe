@@ -23,7 +23,8 @@ Unix; Windows uses `taskkill /T` to stop the selected job and its child processe
 Closing the app stops its processing job and caption-viewer process.
 
 - **Transcribe:** choose a recording/output folder, model/device, native speaker
-  labels, a translation target, and an optional extractive summary.
+  labels, a translation target, and an optional extractive summary. Vulkan uses a
+  separate whisper.cpp executable and GGML model; see [Vulkan setup](../docs/VULKAN.md).
 - **Voice:** synthesize text, clone a permitted reference, or convert speaker identity.
 - **Fine-tune:** choose a labeled dataset and matching single-speaker Tacotron2
   config/checkpoint. Training is distinct from preparing reference profiles.

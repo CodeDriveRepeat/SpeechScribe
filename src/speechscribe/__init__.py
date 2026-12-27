@@ -6,7 +6,6 @@ __license__ = "MIT"
 
 from .config import Config
 from .control import EngineRegistry, ProfileRegistry, RecommendationEngine
-from .transcription import batch_transcribe, transcribe_audio
 from .models import AudioFrame, SessionMetadata, TranscriptSegment
 from .orchestrator import (
     SpeechScribeOrchestrator,
@@ -24,6 +23,7 @@ from .planning import (
     ValidationOutcome,
     ValidationReason,
 )
+from .transcription import batch_transcribe, transcribe_audio
 
 __all__ = [
     "transcribe_audio",

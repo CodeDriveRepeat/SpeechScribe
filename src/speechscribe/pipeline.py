@@ -218,6 +218,8 @@ class SpeechPipeline:
         )
         profile = rec["profile"]
         engine = self.config.get("asr_engine") or rec["engine"]
+        if engine == "whisper" and self.config.get("device") == "vulkan":
+            engine = "whisper_cpp"
         capability = EngineRegistry().engines.get(engine)
         if capability is None or not capability.supports_profile(
             profile, rec["environment"]

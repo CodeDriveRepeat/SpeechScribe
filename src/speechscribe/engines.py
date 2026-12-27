@@ -393,6 +393,16 @@ class VibeVoiceRealtimeTTSEngine:
 
 def create_asr_engine(name: str, config: Dict[str, Any]):
     normalized = name.lower()
+    if config.get("device") == "vulkan":
+        if normalized not in {"whisper", "whisper_cpp"}:
+            raise ValueError(
+                "Vulkan is supported only by the whisper_cpp transcription backend"
+            )
+        normalized = "whisper_cpp"
+    if normalized == "whisper_cpp":
+        from .whisper_cpp import WhisperCppASREngine
+
+        return WhisperCppASREngine(config)
     if normalized == "whisper":
         return WhisperASREngine(config)
     if normalized in {"vibevoice", "vibevoice_asr"}:

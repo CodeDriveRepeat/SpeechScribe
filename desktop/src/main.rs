@@ -24,7 +24,9 @@ struct SpeechScribe {
     text: String,
     voice_task: usize,
     model: String,
-    cuda: bool,
+    device: String,
+    whisper_cpp_model: String,
+    whisper_cpp_binary: String,
     diarize: bool,
     language: String,
     target: String,
@@ -58,7 +60,9 @@ impl Default for SpeechScribe {
             text: String::new(),
             voice_task: 0,
             model: "small".into(),
-            cuda: false,
+            device: "cpu".into(),
+            whisper_cpp_model: String::new(),
+            whisper_cpp_binary: "whisper-cli".into(),
             diarize: false,
             language: "en".into(),
             target: String::new(),
@@ -126,7 +130,7 @@ impl SpeechScribe {
                     "--model".into(),
                     self.model.clone(),
                     "--device".into(),
-                    if self.cuda { "cuda" } else { "cpu" }.into(),
+                    self.device.clone(),
                     "--formats".into(),
                     "txt".into(),
                     "--formats".into(),
@@ -134,6 +138,22 @@ impl SpeechScribe {
                     "--formats".into(),
                     "json".into(),
                 ];
+                if self.device == "vulkan" {
+                    if self.diarize {
+                        return Err("Vulkan supports Whisper transcription; turn off VibeVoice speaker labels".into());
+                    }
+                    if self.whisper_cpp_model.is_empty() || self.whisper_cpp_binary.is_empty() {
+                        return Err(
+                            "Choose a GGML model and Vulkan-enabled whisper-cli executable".into(),
+                        );
+                    }
+                    args.extend([
+                        "--whisper-cpp-model".into(),
+                        self.whisper_cpp_model.clone(),
+                        "--whisper-cpp-binary".into(),
+                        self.whisper_cpp_binary.clone(),
+                    ]);
+                }
                 if self.diarize {
                     args.push("--diarize".into());
                     args.extend(["--language".into(), self.language.clone()]);
@@ -495,7 +515,13 @@ impl eframe::App for SpeechScribe {
                 match self.tab {
                     0 => {
                         path_field(ui,"Audio or video recording", &mut self.input,false,false); ui.add_space(12.0); path_field(ui,"Output folder", &mut self.output,true,false);
-                        ui.add_space(12.0); ui.horizontal(|ui| { ui.label("Whisper model"); egui::ComboBox::from_id_salt("model").selected_text(&self.model).show_ui(ui, |ui| { for model in ["tiny","base","small","medium","large-v3"] { ui.selectable_value(&mut self.model,model.into(),model); } }); ui.checkbox(&mut self.cuda,"Use CUDA"); });
+                        ui.add_space(12.0); ui.horizontal(|ui| { ui.label("Whisper model"); egui::ComboBox::from_id_salt("model").selected_text(&self.model).show_ui(ui, |ui| { for model in ["tiny","base","small","medium","large-v3"] { ui.selectable_value(&mut self.model,model.into(),model); } }); ui.label("Compute"); egui::ComboBox::from_id_salt("device").selected_text(&self.device).show_ui(ui, |ui| { for device in ["cpu", "cuda", "vulkan"] { ui.selectable_value(&mut self.device, device.into(), device); } }); });
+                        if self.device == "vulkan" {
+                            path_field(ui, "GGML Whisper model", &mut self.whisper_cpp_model, false, false);
+                            ui.label("Vulkan-enabled whisper-cli executable (path or command name)");
+                            ui.text_edit_singleline(&mut self.whisper_cpp_binary);
+                            ui.label("The GGML file selects the model. Vulkan accelerates Whisper transcription; translation uses CPU.");
+                        }
                         ui.checkbox(&mut self.diarize,"Speaker labels with VibeVoice ASR"); if self.diarize { ui.label("Source language (e.g. en)"); ui.text_edit_singleline(&mut self.language); }
                         ui.label("Translate into (optional language code, e.g. fr)"); ui.text_edit_singleline(&mut self.target); ui.checkbox(&mut self.summary,"Create an extractive summary");
                     }
@@ -596,5 +622,24 @@ mod tests {
     #[test]
     fn missing_inputs_do_not_launch_work() {
         assert!(SpeechScribe::default().arguments().is_err());
+    }
+
+    #[test]
+    fn vulkan_requires_a_model_and_preserves_paths() {
+        let mut app = SpeechScribe::default();
+        app.input = "/tmp/input.wav".into();
+        app.output = "/tmp/output".into();
+        app.device = "vulkan".into();
+        assert!(app.arguments().is_err());
+        app.whisper_cpp_model = "/tmp/model with spaces.bin".into();
+        app.whisper_cpp_binary = "/tmp/whisper-cli".into();
+        let args = app.arguments().unwrap();
+        assert!(args.windows(2).any(|pair| pair == ["--device", "vulkan"]));
+        assert!(
+            args.windows(2)
+                .any(|pair| pair == ["--whisper-cpp-model", "/tmp/model with spaces.bin"])
+        );
+        app.diarize = true;
+        assert!(app.arguments().is_err());
     }
 }

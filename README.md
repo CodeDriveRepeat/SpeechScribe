@@ -92,6 +92,10 @@ speechscribe batch ./meetings --diarize --language en --formats json
 speechscribe transcribe recording.mp3 --local-files-only
 ```
 
+For GPU transcription without CUDA, select `--device vulkan` with a local
+whisper.cpp executable and GGML model. See [Vulkan setup and backend limits](docs/VULKAN.md).
+
+
 For VibeVoice translation, supply `--language` because its parsed output does not
 provide a per-segment source language. `--translate` is Whisper-specific; use
 `--target-language en` for VibeVoice instead. `--diarize` selects VibeVoice rather

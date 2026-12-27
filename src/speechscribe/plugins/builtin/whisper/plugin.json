@@ -1,11 +1,22 @@
 {
   "type": "asr",
   "name": "Whisper ASR",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "entry": "plugin.WhisperPlugin",
   "description": "OpenAI Whisper ASR plugin for speech-to-text transcription",
-  "capabilities": ["transcribe", "translate", "detect_language"],
-  "supported_models": ["tiny", "base", "small", "medium", "large-v2", "large-v3"],
+  "capabilities": [
+    "transcribe",
+    "translate",
+    "detect_language"
+  ],
+  "supported_models": [
+    "tiny",
+    "base",
+    "small",
+    "medium",
+    "large-v2",
+    "large-v3"
+  ],
   "default_model": "base",
   "settings_schema": [
     {
@@ -14,15 +25,33 @@
       "label": "Model size",
       "description": "Larger models are more accurate and slower.",
       "default": "base",
-      "options": ["tiny", "base", "small", "medium", "large-v2", "large-v3"]
+      "options": [
+        "tiny",
+        "base",
+        "small",
+        "medium",
+        "large-v2",
+        "large-v3"
+      ]
     },
     {
       "key": "device",
       "type": "select",
       "label": "Device",
-      "description": "Hardware used for inference.",
+      "description": "CPU/CUDA use faster-whisper. Vulkan uses a local whisper.cpp executable and GGML model.",
       "default": "cpu",
-      "options": ["cpu", "cuda"]
+      "options": [
+        "cpu",
+        "cuda",
+        "vulkan"
+      ]
+    },
+    {
+      "key": "whisper_cpp_model",
+      "type": "string",
+      "label": "GGML model path (Vulkan)",
+      "description": "Local GGML model file; selects the Vulkan model instead of Model size.",
+      "default": ""
     }
   ]
 }
