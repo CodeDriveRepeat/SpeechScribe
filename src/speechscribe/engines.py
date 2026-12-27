@@ -69,16 +69,14 @@ class WhisperASREngine:
 
     def _load(self) -> None:
         try:
-            import torch
+            import ctranslate2
             from faster_whisper import WhisperModel
         except ImportError as exc:
-            raise RuntimeError(
-                "Whisper backend requires faster-whisper and torch"
-            ) from exc
+            raise RuntimeError("Whisper backend requires faster-whisper") from exc
 
         configured_device = self.config.get("device", "auto")
         if configured_device == "auto":
-            device = "cuda" if torch.cuda.is_available() else "cpu"
+            device = "cuda" if ctranslate2.get_cuda_device_count() else "cpu"
         else:
             device = configured_device
 
@@ -86,7 +84,12 @@ class WhisperASREngine:
             "compute_type", "float16" if device == "cuda" else "int8"
         )
         model_name = self.config.get("model", "small")
-        self.model = WhisperModel(model_name, device=device, compute_type=compute_type)
+        self.model = WhisperModel(
+            model_name,
+            device=device,
+            compute_type=compute_type,
+            local_files_only=self.config.get("local_files_only", False),
+        )
         logger.info("Loaded Whisper model %s on %s", model_name, device)
 
     def transcribe(self, frames: Sequence[AudioFrame]) -> List[TranscriptSegment]:
@@ -104,7 +107,9 @@ class WhisperASREngine:
             segments_iter, info = self.model.transcribe(
                 str(temp_path),
                 language=self.config.get("language"),
-                task="translate" if self.config.get("translate", False) else "transcribe",
+                task=(
+                    "translate" if self.config.get("translate", False) else "transcribe"
+                ),
                 vad_filter=self.config.get("vad_filter", True),
             )
 
@@ -116,7 +121,9 @@ class WhisperASREngine:
                         start_ms=base_offset_ms + int(segment.start * 1000),
                         end_ms=base_offset_ms + int(segment.end * 1000),
                         text=segment.text.strip(),
-                        language=info.language or self.config.get("language") or "unknown",
+                        language=info.language
+                        or self.config.get("language")
+                        or "unknown",
                         confidence=getattr(segment, "confidence", None),
                         metadata={"engine": self.name},
                     )
@@ -156,17 +163,23 @@ class VibeVoiceASREngine:
         if configured_device == "auto":
             if torch.cuda.is_available():
                 device_map = "cuda"
-            elif getattr(torch.backends, "mps", None) and torch.backends.mps.is_available():
+            elif (
+                getattr(torch.backends, "mps", None)
+                and torch.backends.mps.is_available()
+            ):
                 device_map = "mps"
             else:
                 device_map = "cpu"
         else:
             device_map = configured_device
 
-        self.processor = AutoProcessor.from_pretrained(self.model_id)
+        self.processor = AutoProcessor.from_pretrained(
+            self.model_id, local_files_only=self.config.get("local_files_only", False)
+        )
         self.model = VibeVoiceAsrForConditionalGeneration.from_pretrained(
             self.model_id,
             device_map=device_map,
+            local_files_only=self.config.get("local_files_only", False),
         )
         self.model.eval()
         logger.info("Loaded VibeVoice ASR model %s on %s", self.model_id, device_map)
@@ -198,7 +211,13 @@ class VibeVoiceASREngine:
             generated_ids = output_ids[:, inputs["input_ids"].shape[1] :]
             parsed = self.processor.decode(generated_ids, return_format="parsed")[0]
 
-            language = self.config.get("language") or "auto"
+            if not isinstance(parsed, list) or not all(
+                isinstance(item, dict) for item in parsed
+            ):
+                raise RuntimeError(
+                    "VibeVoice returned unparseable transcription output"
+                )
+            language = self.config.get("language") or "unknown"
             results: List[TranscriptSegment] = []
             for item in parsed:
                 start_s = float(item.get("Start", 0.0))
@@ -280,7 +299,10 @@ class VibeVoiceRealtimeTTSEngine:
         if configured == "auto":
             if torch.cuda.is_available():
                 device = "cuda"
-            elif getattr(torch.backends, "mps", None) and torch.backends.mps.is_available():
+            elif (
+                getattr(torch.backends, "mps", None)
+                and torch.backends.mps.is_available()
+            ):
                 device = "mps"
             else:
                 device = "cpu"
@@ -291,21 +313,27 @@ class VibeVoiceRealtimeTTSEngine:
         attn = "flash_attention_2" if device == "cuda" else "sdpa"
         self.processor = VibeVoiceStreamingProcessor.from_pretrained(self.model_id)
         try:
-            self.model = VibeVoiceStreamingForConditionalGenerationInference.from_pretrained(
-                self.model_id,
-                torch_dtype=dtype,
-                device_map=device if device in ("cuda", "cpu") else None,
-                attn_implementation=attn,
+            self.model = (
+                VibeVoiceStreamingForConditionalGenerationInference.from_pretrained(
+                    self.model_id,
+                    torch_dtype=dtype,
+                    device_map=device if device in ("cuda", "cpu") else None,
+                    attn_implementation=attn,
+                )
             )
         except Exception:
             if attn != "flash_attention_2":
                 raise
-            logger.warning("FlashAttention load failed; retrying VibeVoice TTS with SDPA")
-            self.model = VibeVoiceStreamingForConditionalGenerationInference.from_pretrained(
-                self.model_id,
-                torch_dtype=dtype,
-                device_map=device if device in ("cuda", "cpu") else None,
-                attn_implementation="sdpa",
+            logger.warning(
+                "FlashAttention load failed; retrying VibeVoice TTS with SDPA"
+            )
+            self.model = (
+                VibeVoiceStreamingForConditionalGenerationInference.from_pretrained(
+                    self.model_id,
+                    torch_dtype=dtype,
+                    device_map=device if device in ("cuda", "cpu") else None,
+                    attn_implementation="sdpa",
+                )
             )
 
         if device == "mps":
@@ -352,7 +380,9 @@ class VibeVoiceRealtimeTTSEngine:
             raise RuntimeError("VibeVoice realtime TTS produced no audio")
 
         output_path.parent.mkdir(parents=True, exist_ok=True)
-        self.processor.save_audio(outputs.speech_outputs[0], output_path=str(output_path))
+        self.processor.save_audio(
+            outputs.speech_outputs[0], output_path=str(output_path)
+        )
         return output_path
 
 

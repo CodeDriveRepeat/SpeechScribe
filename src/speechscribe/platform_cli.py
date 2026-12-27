@@ -78,6 +78,15 @@ def platform_cli(ctx, verbose, quiet):
     help="Audio file path (for file source)",
 )
 @click.option("--meeting-url", type=str, help="Meeting URL (for teams/zoom sources)")
+@click.option("--asr-engine", type=click.Choice(["whisper", "vibevoice_asr"]))
+@click.option("--language", help="Source language for translation (e.g. en)")
+@click.option(
+    "--target-language",
+    multiple=True,
+    help="Translation target; repeat for multiple languages",
+)
+@click.option("--device", type=click.Choice(["auto", "cpu", "cuda", "mps"]))
+@click.option("--local-files-only", is_flag=True, help="Use cached models only")
 @click.pass_context
 def process(
     ctx,
@@ -89,17 +98,34 @@ def process(
     tts,
     file_path,
     meeting_url,
+    asr_engine,
+    language,
+    target_language,
+    device,
+    local_files_only,
 ):
     """Process audio with the specified profile and source."""
     config = ctx.obj["config"]
-    orchestrator = SpeechScribeOrchestrator(config.__dict__)
+    options = dict(config.config)
+    for key, value in (
+        ("asr_engine", asr_engine),
+        ("language", language),
+        ("device", device),
+    ):
+        if value is not None:
+            options[key] = value
+    if target_language:
+        options["translation_languages"] = list(target_language)
+    if local_files_only:
+        options["local_files_only"] = True
+    orchestrator = SpeechScribeOrchestrator(options)
 
     # Validate profile
     profile_registry = ProfileRegistry()
     if profile not in profile_registry.list_profiles():
         click.echo(f"Unknown profile: {profile}")
         click.echo(f"Available profiles: {', '.join(profile_registry.list_profiles())}")
-        return
+        raise click.ClickException("Unknown processing profile")
 
     # Build source kwargs
     source_kwargs = {}
@@ -113,7 +139,7 @@ def process(
         source_kwargs["credentials"] = {}  # Placeholder
     else:
         click.echo(f"Missing required parameters for {source_type} source")
-        return
+        raise click.ClickException("Missing required source parameters")
 
     # Build delivery config
     delivery_config = {}

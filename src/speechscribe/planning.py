@@ -259,7 +259,9 @@ class PlanValidator:
         warnings = sum(i.severity == "warning" for i in issues)
         if errors:
             outcome = ValidationOutcome.INVALID
-            summary = f"Plan is invalid with {errors} error(s) and {warnings} warning(s)"
+            summary = (
+                f"Plan is invalid with {errors} error(s) and {warnings} warning(s)"
+            )
         elif warnings:
             outcome = ValidationOutcome.VALID_WITH_WARNINGS
             summary = f"Plan is valid but has {warnings} warning(s)"
